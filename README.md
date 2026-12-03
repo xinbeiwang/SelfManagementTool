@@ -23,4 +23,4 @@ npm start
 
 ## Supabase 和手机访问
 
-[部署说明](docs/deployment.md)介绍数据库迁移、私有 Storage、环境变量和手机使用方式。
+[部署说明](docs/deployment.md)介绍数据库迁移、私有 Storage、Netlify 部署、环境变量和手机使用方式。

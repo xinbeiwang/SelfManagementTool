@@ -10,7 +10,8 @@
     "dev": "vite",
     "build": "vite build",
     "start": "node --env-file-if-exists=.env backend/server.mjs",
-    "test": "node --test"
+    "test": "node --test",
+    "test:functions": "node --test netlify/functions.test.mjs"
   },
   "dependencies": {
     "lucide-react": "^1.86.0",

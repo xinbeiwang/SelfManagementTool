@@ -32,16 +32,47 @@ async function api(url, options) {
   return response.json();
 }
 
+function sendData(method, payload) {
+  return api('/api/data', {
+    method, headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
+async function saveWithDirectUploads(data, revision) {
+  const entries = [];
+  const uploads = [];
+  // Netlify functions receive metadata only. Each original goes directly to
+  // the single private Storage path authorized by the server.
+  for (const entry of data.entries) {
+    const images = [];
+    for (const photo of entry.images) {
+      if (!photo.src.startsWith('data:')) {
+        images.push(photo);
+        continue;
+      }
+      const file = await fetch(photo.src).then(response => response.blob());
+      const { url, claim } = await sendData('POST', { id: photo.id, size: file.size, contentType: file.type });
+      const response = await fetch(url, {
+        method: 'PUT', body: file, credentials: 'omit', redirect: 'error',
+        headers: { 'Content-Type': file.type, 'x-upsert': 'false' },
+      });
+      if (!response.ok) throw new Error('图片上传失败，请重试');
+      uploads.push(claim);
+      images.push({ ...photo, src: '/api/images/' + photo.id });
+    }
+    entries.push({ ...entry, images });
+  }
+  return sendData('PUT', { data: { ...data, entries }, revision, uploads });
+}
+
 export async function connect() {
-  const { mode } = await api('/api/status');
+  const { mode, directUploads } = await api('/api/status');
   if (mode === 'cloud') {
     return {
       mode,
       load: () => api('/api/data'),
-      save: (data, revision) => api('/api/data', {
-        method: 'PUT', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ data, revision }),
-      }),
+      save: directUploads ? saveWithDirectUploads : (data, revision) => sendData('PUT', { data, revision }),
     };
   }
   return {

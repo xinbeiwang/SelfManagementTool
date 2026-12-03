@@ -1,0 +1,79 @@
+import { initialData } from './model.js';
+
+function openDb() {
+  return new Promise((resolve, reject) => {
+    const request = indexedDB.open('lifecycle-journal', 1);
+    request.onupgradeneeded = () => request.result.createObjectStore('journal');
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+}
+
+async function localTransaction(mode, callback) {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const tx = db.transaction('journal', mode);
+    const store = tx.objectStore('journal');
+    let result;
+    let failure;
+    callback(store, value => { result = value; }, error => { failure = error; tx.abort(); });
+    tx.oncomplete = () => { db.close(); resolve(result); };
+    tx.onabort = () => { db.close(); reject(failure ?? tx.error ?? new Error('浏览器存储失败')); };
+  });
+}
+
+async function api(url, options) {
+  const response = await fetch(url, { cache: 'no-store', ...options });
+  if (!response.ok) {
+    const error = new Error((await response.json().catch(() => null))?.error ?? '连接失败');
+    error.conflict = response.status === 409;
+    throw error;
+  }
+  return response.json();
+}
+
+export async function connect() {
+  const { mode } = await api('/api/status');
+  if (mode === 'cloud') {
+    return {
+      mode,
+      load: () => api('/api/data'),
+      save: (data, revision) => api('/api/data', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ data, revision }),
+      }),
+    };
+  }
+  return {
+    mode,
+    load: () => localTransaction('readonly', (store, done) => {
+      const request = store.get('state');
+      request.onsuccess = () => done(request.result ?? { data: initialData, revision: 0 });
+    }),
+    save: (data, revision) => localTransaction('readwrite', (store, done, abort) => {
+      const request = store.get('state');
+      request.onsuccess = () => {
+        if ((request.result?.revision ?? 0) !== revision) {
+          abort(Object.assign(new Error('记录已在另一个窗口更新'), { conflict: true }));
+          return;
+        }
+        const state = { data, revision: revision + 1 };
+        store.put(state, 'state');
+        done(state);
+      };
+    }),
+  };
+}
+
+export function readPhoto(file) {
+  if (!['image/jpeg', 'image/png', 'image/webp', 'image/gif', 'image/avif'].includes(file.type)) {
+    return Promise.reject(new Error('请选择 JPG、PNG、WebP、GIF 或 AVIF 图片'));
+  }
+  if (file.size > 8 * 1024 * 1024) return Promise.reject(new Error('每张图片最多 8 MB'));
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(reader.result);
+    reader.onerror = () => reject(new Error('读取图片失败'));
+    reader.readAsDataURL(file);
+  });
+}

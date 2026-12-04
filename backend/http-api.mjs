@@ -1,10 +1,15 @@
 import { validateData } from '../frontend/src/validate.js';
+import { createAccess, createLocalAccessStore, validPin } from './access.mjs';
 import { createSupabase } from './supabase.mjs';
 
 const defaultMaxBody = 96 * 1024 * 1024;
 const privateHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
 export const invalid = (message, status = 400) => Object.assign(new Error(message), { publicStatus: status });
-export const json = (value, status = 200) => Response.json(value, { status, headers: privateHeaders });
+export function json(value, status = 200, extra) {
+  const headers = new Headers(privateHeaders);
+  for (const [name, value] of extra ?? []) headers.append(name, value);
+  return Response.json(value, { status, headers });
+}
 
 async function readJson(request, maxBody) {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers.get('content-type') ?? '')) {
@@ -25,26 +30,42 @@ async function readJson(request, maxBody) {
 }
 
 export function createHttpApi(env, { netlify = false, maxBody = defaultMaxBody } = {}) {
-  const { SUPABASE_URL: url, APP_ALLOWED_HOST: host } = env;
-  const key = env.SUPABASE_SECRET_KEY || (!netlify && env.SUPABASE_SERVICE_ROLE_KEY);
-  if (Boolean(url) !== Boolean(key) || netlify && !url) {
-    throw new Error('Set SUPABASE_URL and a server-side SUPABASE_SECRET_KEY');
+  const { SUPABASE_URL: url, SUPABASE_SECRET_KEY: key, APP_ACCESS_PIN: pin, APP_ALLOWED_HOST: host } = env;
+  const local = !netlify && !url && !key && env.JOURNAL_LOCAL_MODE === '1';
+  const locked = () => json({ error: '请先解锁应用' }, 401);
+  if (!validPin(pin) || !local && (!url || !key)) {
+    return async (request, path = new URL(request.url).pathname) =>
+      path === '/_unlock' ? json({ error: '暂时无法解锁，请检查服务配置' }, 503) : locked();
   }
-  const storage = url && createSupabase(url, key);
+  const storage = local ? null : createSupabase(url, key);
+  const access = createAccess(pin, storage?.access ?? createLocalAccessStore(), key);
   const allowedHosts = new Set([host, 'localhost', '127.0.0.1', '[::1]'].filter(Boolean).map(value => value.toLowerCase()));
 
   return async (request, path = new URL(request.url).pathname) => {
     try {
-      if (storage) {
-        const requestUrl = new URL(request.url);
-        const origin = request.headers.get('origin');
-        const fetchSite = request.headers.get('sec-fetch-site');
-        if ((!netlify && !allowedHosts.has(requestUrl.hostname)) || origin && (!URL.canParse(origin) ||
-          (netlify ? new URL(origin).origin !== requestUrl.origin : new URL(origin).host !== requestUrl.host)) ||
-          ['cross-site', 'same-site'].includes(fetchSite)) throw invalid('此地址无法访问私有数据', 403);
+      const unlock = path === '/_unlock';
+      const session = unlock ? null : await access.verify(request);
+      if (!unlock && !session) return locked();
+      const requestUrl = new URL(request.url);
+      const origin = request.headers.get('origin');
+      const fetchSite = request.headers.get('sec-fetch-site');
+      if ((!netlify && !allowedHosts.has(requestUrl.hostname)) || origin && (!URL.canParse(origin) ||
+        (netlify ? new URL(origin).origin !== requestUrl.origin : new URL(origin).host !== requestUrl.host)) ||
+        ['cross-site', 'same-site'].includes(fetchSite)) throw invalid('此地址无法访问私有数据', 403);
+      if (unlock) {
+        if (request.method !== 'POST') return json({ error: '请求的页面不存在' }, 404);
+        const { pin: input } = await readJson(request, 8 * 1024) ?? {};
+        const result = await access.unlock(input);
+        if (result.status === 'invalid') throw invalid('PIN 或密码不正确，请重试', 401);
+        if (result.status === 'limited') return json({ error: '尝试次数过多，请稍后再试' }, 429,
+          new Headers({ 'Retry-After': String(result.retryAfter) }));
+        return json({ expiresAt: result.expiresAt }, 200, new Headers({ 'Set-Cookie': result.cookie }));
       }
       if (path === '/api/status' && request.method === 'GET') {
-        return json(netlify ? { mode: 'cloud', directUploads: true } : { mode: storage ? 'cloud' : 'local' });
+        return json({ mode: local ? 'local' : 'cloud', directUploads: netlify, expiresAt: session.expiresAt });
+      }
+      if (path === '/api/session' && request.method === 'DELETE') {
+        return json({ locked: true }, 200, new Headers({ 'Set-Cookie': await access.lock(session) }));
       }
       if (!storage) return json({ error: '未启用云端存储' }, 404);
       if (path === '/api/data') {

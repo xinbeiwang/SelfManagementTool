@@ -7,6 +7,7 @@ import { initialData } from '../frontend/src/model.js';
 import { connect } from '../frontend/src/persistence.js';
 
 const key = 'sb_secret_' + randomUUID();
+const pin = randomUUID();
 const bucket = 'journal-images';
 const date = '2026-12-03';
 const updatedAt = date + 'T12:00:00Z';
@@ -20,6 +21,8 @@ async function storageFixture(t) {
   };
   const photos = new Map();
   const signedObjects = new Map();
+  const sessions = new Map();
+  let failures = 0;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
     const send = (data, status = 200) => res.writeHead(status, { 'Content-Type': 'application/json' }).end(JSON.stringify(data));
@@ -37,6 +40,30 @@ async function storageFixture(t) {
       return send({ Key: path });
     }
     if (req.headers.apikey !== key) return send({}, 401);
+    if (url.pathname.endsWith('/rpc/journal_access_unlock')) {
+      const { matches, session_hash } = JSON.parse((await read()).toString());
+      assert.equal(typeof matches, 'boolean');
+      if (failures >= 5) return send({ status: 'limited', retryAfter: 900 });
+      if (!matches) {
+        assert.equal(session_hash, null);
+        failures++;
+        return send({ status: 'invalid' });
+      }
+      assert.match(session_hash, /^[0-9a-f]{64}$/);
+      failures = 0;
+      const expiresAt = Date.now() + 12 * 60 * 60 * 1000;
+      sessions.set(session_hash, expiresAt);
+      return send({ status: 'unlocked', expiresAt });
+    }
+    if (url.pathname.endsWith('/rpc/journal_access_check')) {
+      const { session_hash } = JSON.parse((await read()).toString());
+      return send(sessions.get(session_hash) ?? null);
+    }
+    if (url.pathname.endsWith('/rpc/journal_access_lock')) {
+      const { session_hash } = JSON.parse((await read()).toString());
+      sessions.delete(session_hash);
+      return send(null);
+    }
     if (url.pathname.startsWith(signPath) && req.method === 'POST') {
       await read();
       const path = url.pathname.slice(signPath.length);
@@ -77,7 +104,8 @@ async function storageFixture(t) {
   t.after(() => new Promise(resolve => { server.close(resolve); server.closeAllConnections(); }));
   return {
     photos,
-    env: { SUPABASE_URL: 'http://127.0.0.1:' + server.address().port, SUPABASE_SECRET_KEY: key },
+    sessions,
+    env: { SUPABASE_URL: 'http://127.0.0.1:' + server.address().port, SUPABASE_SECRET_KEY: key, APP_ACCESS_PIN: pin },
   };
 }
 
@@ -89,12 +117,25 @@ function request(path, method = 'GET', payload, headers = {}) {
   });
 }
 
+async function openSession(env) {
+  const response = await createFunction('unlock', env)(request('/_unlock', 'POST', { pin }));
+  assert.equal(response.status, 200);
+  return { cookie: response.headers.getSetCookie()[0].split(';')[0], response };
+}
+
 test('Netlify Functions create, reload, edit and delete records and stream private images', async t => {
   const { env, photos } = await storageFixture(t);
-  const status = createFunction('status', env);
-  const data = createFunction('data', env);
-  const images = createFunction('images', env);
-  assert.deepEqual(await (await status(request('/api/status'))).json(), { mode: 'cloud', directUploads: true });
+  const { cookie } = await openSession(env);
+  const withSession = endpoint => {
+    const handler = createFunction(endpoint, env);
+    return req => { req.headers.set('Cookie', cookie); return handler(req); };
+  };
+  const status = withSession('status');
+  const data = withSession('data');
+  const images = withSession('images');
+  const { mode, directUploads, expiresAt } = await (await status(request('/api/status'))).json();
+  assert.deepEqual({ mode, directUploads }, { mode: 'cloud', directUploads: true });
+  assert.ok(expiresAt > Date.now());
   assert.equal((await data(request('/api/data', 'GET', undefined, { Origin: 'https://other.example' }))).status, 403);
   assert.equal((await data(request('/api/data', 'PUT', {}, { 'Content-Length': '6291456' }))).status, 413);
   assert.deepEqual(await (await data(request('/.netlify/functions/data'))).json(), { revision: 0, data: initialData });
@@ -162,19 +203,23 @@ test('Netlify Functions create, reload, edit and delete records and stream priva
 test('a Netlify deployment with missing credentials reports an error without falling back to local data', async () => {
   const status = createFunction('status', {});
   const result = await status(request('/api/status'));
-  assert.equal(result.status, 503);
+  assert.equal(result.status, 401);
   assert.equal((await status(request('/api/data'))).status, 404);
+  const unlock = createFunction('unlock', {});
+  assert.equal((await unlock(request('/_unlock', 'POST', { pin }))).status, 503);
 });
 
 test('browser data layer sends photos to signed URLs while retaining same-origin API paths', async t => {
   const { env } = await storageFixture(t);
   const status = createFunction('status', env);
   const data = createFunction('data', env);
+  const { cookie } = await openSession(env);
   const networkFetch = globalThis.fetch;
   const calls = [];
   t.mock.method(globalThis, 'fetch', async (input, options) => {
     if (typeof input === 'string' && input.startsWith('/api/')) {
       const req = new Request('https://journal.example' + input, options);
+      req.headers.set('Cookie', cookie);
       calls.push([req.method, input]);
       if (req.method === 'PUT') assert.ok(!(await req.clone().text()).includes('data:image/'));
       return input === '/api/status' ? status(req) : data(req);
@@ -202,4 +247,59 @@ test('browser data layer sends photos to signed URLs while retaining same-origin
   ]);
   const restored = await driver.save({ ...previous.data, entries }, saved.revision);
   assert.equal(restored.data.entries[0].images[0].id, id);
+});
+
+test('all journal APIs reject unauthenticated requests and locking revokes a previously valid cookie', async t => {
+  const { env, sessions } = await storageFixture(t);
+  const status = createFunction('status', env);
+  const data = createFunction('data', env);
+  const images = createFunction('images', env);
+  const lock = createFunction('session', env);
+  const unlock = createFunction('unlock', env);
+  for (const result of [
+    await status(request('/api/status')),
+    await data(request('/api/data')),
+    await data(request('/.netlify/functions/data', 'PUT', {})),
+    await data(request('/api/data', 'POST', {})),
+    await images(request(photoUrl(randomUUID()))),
+    await images(request('/.netlify/functions/images/' + randomUUID())),
+    await lock(request('/api/session', 'DELETE')),
+    await lock(request('/api/unknown')),
+    await lock(request('/.netlify/functions/session/unknown')),
+  ]) assert.equal(result.status, 401);
+
+  const incorrect = await unlock(request('/.netlify/functions/unlock', 'POST', { pin: randomUUID() }));
+  assert.equal(incorrect.status, 401);
+  assert.equal(incorrect.headers.getSetCookie().length, 0);
+  assert.equal(await incorrect.json().then(body => body.error), 'PIN 或密码不正确，请重试');
+  const blockedOrigin = await unlock(request('/_unlock', 'POST', { pin }, { Origin: 'https://other.example' }));
+  assert.equal(blockedOrigin.status, 403);
+
+  const { cookie, response } = await openSession(env);
+  assert.match(response.headers.getSetCookie()[0], /^__Host-journal-session=.*; Path=\/; HttpOnly; Secure; SameSite=Strict; Max-Age=43200$/);
+  const expires = await response.json();
+  assert.deepEqual(Object.keys(expires), ['expiresAt']);
+  const saved = await status(request('/api/status', 'GET', undefined, { Cookie: cookie }));
+  assert.equal(saved.status, 200);
+  assert.equal((await data(request('/api/data', 'GET', undefined, { Cookie: cookie }))).status, 200);
+  assert.equal((await createFunction('data', { ...env, APP_ACCESS_PIN: randomUUID() })(
+    request('/api/data', 'GET', undefined, { Cookie: cookie }),
+  )).status, 401, 'changing PIN invalidates old cookies');
+  const revoked = await lock(request('/api/session', 'DELETE', undefined, { Cookie: cookie }));
+  assert.equal(revoked.status, 200);
+  assert.match(revoked.headers.getSetCookie()[0], /Max-Age=0$/);
+  assert.equal(sessions.size, 0);
+  assert.equal((await data(request('/api/data', 'GET', undefined, { Cookie: cookie }))).status, 401);
+});
+
+test('PIN retry limit is shared across Function instances', async t => {
+  const { env } = await storageFixture(t);
+  for (let i = 0; i < 5; i++) {
+    const attempt = await createFunction('unlock', env)(request('/_unlock', 'POST', { pin: randomUUID() }));
+    assert.equal(attempt.status, 401);
+  }
+  const blocked = await createFunction('unlock', env)(request('/_unlock', 'POST', { pin }));
+  assert.equal(blocked.status, 429);
+  assert.equal(blocked.headers.get('Retry-After'), '900');
+  assert.equal(blocked.headers.getSetCookie().length, 0);
 });

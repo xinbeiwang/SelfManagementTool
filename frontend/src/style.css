@@ -193,3 +193,10 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
   .hero-art { left: 30%; }
   .date-line { font-size: 12px; gap: 5px; }
 }
+
+.unlock-page { min-height: 100dvh; display: grid; place-items: center; padding: 24px; }
+.unlock-panel { width: min(100%, 410px); padding: 28px; }
+.unlock-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 24px; }
+.unlock-brand h1 { font-size: 24px; }
+.unlock-brand p { color: var(--muted); font-size: 12px; }
+.unlock-panel h2 { margin-bottom: 12px; }

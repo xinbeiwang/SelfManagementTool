@@ -2,7 +2,9 @@ import { defineConfig, loadEnv } from 'vite';
 import { createApi } from './backend/api.mjs';
 
 export default defineConfig(({ mode }) => {
-  const env = { ...loadEnv(mode, process.cwd(), ['SUPABASE_', 'APP_ALLOWED_HOST']), ...process.env };
+  const names = ['SUPABASE_URL', 'SUPABASE_SECRET_KEY', 'APP_ACCESS_PIN', 'APP_ALLOWED_HOST', 'JOURNAL_LOCAL_MODE'];
+  const fileEnv = loadEnv(mode, process.cwd(), names);
+  const env = Object.fromEntries(names.map(name => [name, process.env[name] ?? fileEnv[name]]));
   return {
     root: 'frontend',
     envDir: '.',

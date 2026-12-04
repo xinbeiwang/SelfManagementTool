@@ -1,4 +1,5 @@
 import { initialData } from './model.js';
+import { fetchWithSession } from './session.js';
 
 function openDb() {
   return new Promise((resolve, reject) => {
@@ -23,7 +24,7 @@ async function localTransaction(mode, callback) {
 }
 
 async function api(url, options) {
-  const response = await fetch(url, { cache: 'no-store', ...options });
+  const response = await fetchWithSession(url, options);
   if (!response.ok) {
     const error = new Error((await response.json().catch(() => null))?.error ?? '连接失败');
     error.conflict = response.status === 409;

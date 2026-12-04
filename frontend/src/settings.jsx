@@ -1,6 +1,7 @@
 import React, { useRef, useState } from 'react';
-import { Download, HardDrive, Trash2, Upload } from 'lucide-react';
+import { Download, HardDrive, LogOut, Trash2, Upload } from 'lucide-react';
 import { formatDay, initialData, sides } from './model.js';
+import { fetchWithSession } from './session.js';
 import { validateData } from './validate.js';
 
 function imageData(blob) {
@@ -12,7 +13,7 @@ function imageData(blob) {
   });
 }
 
-export function Settings({ data, mode, onChange, onPhoto, busy }) {
+export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
   const [values, setValues] = useState(data.settings);
   const [activity, setActivity] = useState('');
   const [error, setError] = useState('');
@@ -32,7 +33,7 @@ export function Settings({ data, mode, onChange, onPhoto, busy }) {
         ...entry,
         images: await Promise.all(entry.images.map(async photo => {
           if (photo.src.startsWith('data:')) return photo;
-          const response = await fetch(photo.src);
+          const response = await fetchWithSession(photo.src);
           if (!response.ok) throw new Error('导出失败，无法读取原图。');
           return { ...photo, src: await imageData(await response.blob()) };
         })),
@@ -59,7 +60,9 @@ export function Settings({ data, mode, onChange, onPhoto, busy }) {
   }
   const disabled = busy || !!activity;
   return <>
-    <header className="page-heading"><div><h1>设置</h1><p>管理周期偏好与个人数据。</p></div></header>
+    <header className="page-heading"><div><h1>设置</h1><p>管理周期偏好与个人数据。</p></div>
+      {onLock && <button className="soft-btn" disabled={disabled} onClick={() => run('正在锁定…', onLock)}><LogOut size={17}/> 锁定应用</button>}
+    </header>
     <section className="panel">
       <div className="panel-heading"><h2>周期偏好</h2></div>
       <form className="editor" onSubmit={event => {

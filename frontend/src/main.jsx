@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { BookOpen, CalendarHeart, Check, ChevronRight, CircleAlert, Flower2, Settings as SettingsIcon, Sun } from 'lucide-react';
+import { UnlockGate } from './unlock.jsx';
 import { BodyPanel, CycleEditor, CyclePage, ObservationEditor } from './body.jsx';
 import { Detail, EntryEditor, JournalSections, PhotoPreview, Timeline, Today } from './journal.jsx';
 import { dateKey, initialData } from './model.js';
@@ -30,7 +31,7 @@ function Navigation({ path }) {
   </aside>;
 }
 
-function App() {
+function App({ onLock }) {
   const [path, setPath] = useState(route);
   const [today, setToday] = useState(dateKey);
   const [state, setState] = useState({ data: initialData, revision: 0 });
@@ -123,7 +124,7 @@ function App() {
       </div> : path === '/timeline' ? <Timeline entries={data.entries} observations={data.observations} today={today}/>
         : path === '/cycle' ? <CyclePage today={today} data={data} onCycle={target => setModal({ kind: 'cycle', ...target })}
           onObservation={observation} deleteCycle={item => remove('cycles', item, '经期记录')} deleteObservation={removeObservation}/>
-        : path === '/settings' ? <Settings data={data} mode={storage.mode} onChange={commit} onPhoto={viewPhoto} busy={notice?.kind === 'busy'}/>
+        : path === '/settings' ? <Settings data={data} mode={storage.mode} onChange={commit} onPhoto={viewPhoto} onLock={onLock} busy={notice?.kind === 'busy'}/>
         : detail ? <Detail day={day} onAdd={add} photos={entries.flatMap(entry => entry.images)} onPhoto={viewPhoto}>{todayContent}</Detail>
         : path.startsWith('/day/') ? <div className="empty-panel"><h1>日期无效</h1><a className="text-btn" href="#/timeline">返回时间线</a></div>
         : <Today today={today} entries={entries} onAdd={add}>{todayContent}</Today>}
@@ -140,7 +141,9 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')).render(<App/>);
+createRoot(document.getElementById('root')).render(
+  <UnlockGate renderJournal={onLock => <App onLock={onLock}/>}/>,
+);
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));
 }

@@ -6,7 +6,7 @@ export function createApi(env) {
   const handle = createHttpApi(env);
   return (request, response) => {
     const path = request.url?.split('?')[0];
-    if (!path?.startsWith('/api/')) return false;
+    if (!path?.startsWith('/api/') && path !== '/_unlock') return false;
 
     async function respond() {
       let webRequest;

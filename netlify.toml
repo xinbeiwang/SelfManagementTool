@@ -7,8 +7,20 @@
   node_bundler = "esbuild"
 
 [[redirects]]
+  from = "/_unlock"
+  to = "/.netlify/functions/unlock"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/status"
   to = "/.netlify/functions/status"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/session"
+  to = "/.netlify/functions/session"
   status = 200
   force = true
 
@@ -21,5 +33,12 @@
 [[redirects]]
   from = "/api/images/*"
   to = "/.netlify/functions/images/:splat"
+  status = 200
+  force = true
+
+# Protect unknown /api/ paths as well as the app's known routes.
+[[redirects]]
+  from = "/api/*"
+  to = "/.netlify/functions/session/:splat"
   status = 200
   force = true

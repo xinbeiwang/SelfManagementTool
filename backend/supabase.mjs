@@ -123,6 +123,11 @@ export function createSupabase(url, key) {
     }
   }
   return {
+    access: {
+      issue: (matches, session_hash) => rpc('journal_access_unlock', { matches, session_hash }),
+      check: session_hash => rpc('journal_access_check', { session_hash }),
+      lock: session_hash => rpc('journal_access_lock', { session_hash }),
+    },
     load: async () => fromRows(await read()),
     async prepareUpload(input) {
       if (!validUpload(input)) throw invalidUpload();

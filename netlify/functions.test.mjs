@@ -118,7 +118,7 @@ function request(path, method = 'GET', payload, headers = {}) {
 }
 
 async function openSession(env) {
-  const response = await createFunction('unlock', env)(request('/_unlock', 'POST', { pin }));
+  const response = await createFunction('unlock', env)(request('/api/unlock', 'POST', { pin }));
   assert.equal(response.status, 200);
   return { cookie: response.headers.getSetCookie()[0].split(';')[0], response };
 }
@@ -209,6 +209,30 @@ test('a Netlify deployment with missing credentials reports an error without fal
   assert.equal((await unlock(request('/_unlock', 'POST', { pin }))).status, 503);
 });
 
+test('all unlock aliases accept only POST and report configuration failures without values', async t => {
+  const { env } = await storageFixture(t);
+  const unlock = createFunction('unlock', env);
+  for (const path of ['/api/unlock', '/_unlock', '/.netlify/functions/unlock']) {
+    const get = await unlock(request(path));
+    assert.equal(get.status, 405);
+    assert.equal(get.headers.get('Allow'), 'POST');
+    assert.equal((await unlock(request(path, 'POST'))).status, 415);
+  }
+  const errors = t.mock.method(console, 'error', () => {});
+  const missing = createFunction('unlock', { ...env, APP_ACCESS_PIN: undefined, SUPABASE_SECRET_KEY: '' });
+  assert.equal((await missing(request('/api/unlock', 'POST'))).status, 503);
+  const log = errors.mock.calls[0].arguments[0];
+  assert.deepEqual(JSON.parse(log), {
+    environment: {
+      APP_ACCESS_PIN: { exists: false, empty: null, readSucceeded: false },
+      SUPABASE_URL: { exists: true, empty: false, readSucceeded: true },
+      SUPABASE_SECRET_KEY: { exists: true, empty: true, readSucceeded: true },
+    },
+    errorType: 'PIN_MISSING',
+  });
+  assert.ok(!log.includes(pin) && !log.includes(key) && !log.includes(env.SUPABASE_URL));
+});
+
 test('browser data layer sends photos to signed URLs while retaining same-origin API paths', async t => {
   const { env } = await storageFixture(t);
   const status = createFunction('status', env);
@@ -264,6 +288,7 @@ test('all journal APIs reject unauthenticated requests and locking revokes a pre
     await images(request(photoUrl(randomUUID()))),
     await images(request('/.netlify/functions/images/' + randomUUID())),
     await lock(request('/api/session', 'DELETE')),
+    await lock(request('/api/session')),
     await lock(request('/api/unknown')),
     await lock(request('/.netlify/functions/session/unknown')),
   ]) assert.equal(result.status, 401);
@@ -282,6 +307,9 @@ test('all journal APIs reject unauthenticated requests and locking revokes a pre
   const saved = await status(request('/api/status', 'GET', undefined, { Cookie: cookie }));
   assert.equal(saved.status, 200);
   assert.equal((await data(request('/api/data', 'GET', undefined, { Cookie: cookie }))).status, 200);
+  const sessionState = await lock(request('/api/session', 'GET', undefined, { Cookie: cookie }));
+  assert.equal(sessionState.status, 200);
+  assert.deepEqual(await sessionState.json(), expires);
   assert.equal((await createFunction('data', { ...env, APP_ACCESS_PIN: randomUUID() })(
     request('/api/data', 'GET', undefined, { Cookie: cookie }),
   )).status, 401, 'changing PIN invalidates old cookies');

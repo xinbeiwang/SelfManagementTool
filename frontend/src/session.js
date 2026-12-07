@@ -19,7 +19,7 @@ export async function fetchWithSession(url, options) {
 }
 
 export async function unlockApp(pin) {
-  const response = await fetch('/_unlock', {
+  const response = await fetch('/api/unlock', {
     method: 'POST', cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ pin }),

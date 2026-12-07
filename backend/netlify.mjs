@@ -4,9 +4,10 @@ export function createFunction(endpoint, env = process.env) {
   let api;
   return request => {
     const { pathname } = new URL(request.url);
-    const publicPath = endpoint === 'unlock' ? '/_unlock' : '/api/' + endpoint;
+    const publicPath = '/api/' + endpoint;
     const functionPath = '/.netlify/functions/' + endpoint;
-    const base = [publicPath, functionPath].find(value => pathname === value ||
+    const aliases = endpoint === 'unlock' ? [publicPath, functionPath, '/_unlock'] : [publicPath, functionPath];
+    const base = aliases.find(value => pathname === value ||
       endpoint === 'images' && pathname.startsWith(value + '/'));
     let path = base ? publicPath + pathname.slice(base.length) : null;
     if (endpoint === 'session' && !path) {

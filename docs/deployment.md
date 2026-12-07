@@ -11,7 +11,7 @@
 3. 触发部署后，在无痕窗口打开站点并输入 PIN。刷新页面应保持解锁。打开「设置」选择「锁定应用」可撤销当前会话。会话最多持续 12 小时。输入错误 5 次后会触发全站限速，窗口为 15 分钟。
 4. 手机浏览器登录后的应用可通过菜单选择「安装应用」或「添加到主屏幕」。
 
-`POST /_unlock` 用于验证 PIN。其余 `/api/*` 请求需要有效会话，包括 `DELETE /api/session`。Cookie 具有 HttpOnly、Secure 和 SameSite=Strict 属性。服务器仅在私有表保存会话摘要。更换 PIN 后，旧 Cookie 立即失效。
+`POST /api/unlock` 用于验证 PIN，旧版 `POST /_unlock` 继续可用。其余 `/api/*` 请求需要有效会话，包括 `GET /api/session` 和 `DELETE /api/session`。Cookie 具有 HttpOnly、Secure 和 SameSite=Strict 属性。服务器仅在私有表保存会话摘要。更换 PIN 后，旧 Cookie 立即失效。更改 Netlify 环境变量后需要重新部署 Production。
 
 可在不携带 Cookie 的终端验证保护。将域名换成你的 Netlify 站点地址，以下请求均应返回 HTTP 401。
 

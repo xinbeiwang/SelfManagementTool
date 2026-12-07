@@ -7,6 +7,12 @@
   node_bundler = "esbuild"
 
 [[redirects]]
+  from = "/api/unlock"
+  to = "/.netlify/functions/unlock"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/_unlock"
   to = "/.netlify/functions/unlock"
   status = 200

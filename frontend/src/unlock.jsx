@@ -20,7 +20,7 @@ function UnlockPage({ notice, initialError, onUnlock }) {
   return <main className="unlock-page">
     <section className="panel unlock-panel">
       <div className="unlock-brand"><span className="brand-icon"><Flower2 size={24} strokeWidth={1.7}/></span>
-        <div><h1>日常与周期</h1><p>LifeCycle Journal</p></div></div>
+        <h1>Diarily</h1></div>
       <h2>解锁应用</h2>
       {notice && <p className="panel-description" role="status">{notice}</p>}
       <form className="editor" onSubmit={submit}>

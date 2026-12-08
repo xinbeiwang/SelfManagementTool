@@ -40,7 +40,7 @@ export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
       })));
       const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, data: { ...data, entries } })],
         { type: 'application/json' }));
-      const anchor = Object.assign(document.createElement('a'), { href: url, download: 'lifecycle-journal.json' });
+      const anchor = Object.assign(document.createElement('a'), { href: url, download: 'diarily.json' });
       anchor.click();
       setTimeout(() => URL.revokeObjectURL(url), 1000);
     });

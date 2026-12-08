@@ -36,4 +36,4 @@ createServer(async (request, response) => {
   });
   if (request.method === 'HEAD') response.end();
   else createReadStream(file).on('error', () => response.destroy()).pipe(response);
-}).listen(port, host, () => console.log(`日常与周期 · http://${host}:${port}`));
+}).listen(port, host, () => console.log(`Diarily · http://${host}:${port}`));

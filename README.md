@@ -1,4 +1,4 @@
-# 日常与周期 · LifeCycle Journal
+# Diarily
 
 单人使用的中文生活日记与周期记录 PWA。使用私人 PIN 或密码解锁，记录和图片保存在私有 Supabase 项目。
 

@@ -31,7 +31,7 @@ function Navigation({ path }) {
   const active = isCalendar(path) || path.startsWith('/day/') ? '/calendar' : path;
   return <aside className="sidebar">
     <a className="brand" href="#/today"><span className="brand-icon"><Flower2 size={24} strokeWidth={1.7}/></span>
-      <span><strong>日常与周期</strong><small>LifeCycle Journal</small></span></a>
+      <strong>Diarily</strong></a>
     <nav aria-label="主要导航">{nav.map(({ path, label, icon: Icon }) =>
       <a key={path} href={`#${path}`} aria-current={active === path ? 'page' : undefined}>
         <Icon size={20} strokeWidth={1.75}/><span>{label}</span><ChevronRight className="nav-indicator" size={16}/>

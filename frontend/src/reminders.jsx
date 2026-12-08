@@ -134,21 +134,26 @@ export function ReminderSettings({ reminders, forecast }) {
     finally { setAuthorizing(false); }
   }
 
+  const pushConfigured = Boolean(snapshot?.publicKey);
   const subscribed = permission === 'granted' && browserSubscriptionId && snapshot?.subscriptionId === browserSubscriptionId;
+  const canEnablePush = pushConfigured && !subscribed && ['default', 'granted'].includes(permission);
+  const enabledCount = snapshot && reminderOptions.filter(([setting]) => snapshot.enabled[setting]).length;
   return <>
-    <p className="panel-description">{permission === 'unsupported'
-      ? '当前浏览器不支持系统通知，将使用应用内提醒'
-      : permission === 'denied' ? '通知权限已被拒绝，请在浏览器设置中允许'
-      : subscribed ? '此浏览器已订阅系统通知。'
-      : '提醒偏好已保存。开启通知后，应用才能发送系统提醒。'}</p>
-    {(!snapshot?.publicKey || !subscribed) && <p className="panel-description">应用内提醒需要打开应用后检查。{snapshot?.publicKey ? '' : '此部署尚未启用后台推送。'}</p>}
-    <div className="action-group wrap">
-      {!subscribed && permission !== 'unsupported' && permission !== 'denied' &&
+    {snapshot && <>
+      <p className="panel-description">{enabledCount ? `应用内提醒已开启 ${enabledCount} 项。` : '应用内提醒全部关闭。'}打开应用后会检查已开启的提醒。</p>
+      <p className="panel-description">{!pushConfigured ? '后台系统通知尚未配置。'
+        : permission === 'unsupported' ? '当前浏览器不支持系统通知，将使用应用内提醒。'
+        : permission === 'denied' ? '通知权限已被拒绝，请在浏览器设置中允许'
+        : subscribed ? '此浏览器已订阅系统通知。'
+        : '此浏览器尚未开启系统通知。'}</p>
+    </>}
+    {(canEnablePush || snapshot?.subscriptionId) && <div className="action-group wrap">
+      {canEnablePush &&
         <button className="soft-btn" onClick={requestPermission}
-          disabled={saving || authorizing || !snapshot?.publicKey}>开启通知</button>}
+          disabled={saving || authorizing}>开启系统通知</button>}
       {snapshot?.subscriptionId &&
-        <button className="soft-btn" onClick={disableNotifications} disabled={saving || authorizing}>关闭通知</button>}
-    </div>
+        <button className="soft-btn" onClick={disableNotifications} disabled={saving || authorizing}>关闭系统通知</button>}
+    </div>}
     {!cloud && <p className="panel-description">提醒设置需要连接 Supabase。</p>}
     {loadError && <p className="error-text" role="alert">{loadError}</p>}
     {reminderOptions.map(([setting, label, description], index) => <div key={setting}>

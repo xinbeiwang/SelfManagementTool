@@ -2,7 +2,7 @@ import { createHttpApi, json } from './http-api.mjs';
 
 export function createFunction(endpoint, env = process.env) {
   let api;
-  return request => {
+  return (request, context) => {
     const { pathname } = new URL(request.url);
     const publicPath = '/api/' + endpoint;
     const functionPath = '/.netlify/functions/' + endpoint;
@@ -21,6 +21,8 @@ export function createFunction(endpoint, env = process.env) {
     } catch {
       return json({ error: '无法连接存储，请稍后重试' }, 503);
     }
-    return api(request, path);
+    const productionUrl = endpoint === 'reminders' && context?.deploy?.context === 'production'
+      ? context.site?.url || env.URL : undefined;
+    return api(request, path, productionUrl);
   };
 }

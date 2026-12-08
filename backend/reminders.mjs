@@ -1,8 +1,10 @@
 import { createECDH, createHash } from 'node:crypto';
-import { sendNotification } from 'web-push';
+import { generateVAPIDKeys, sendNotification } from 'web-push';
 import { dateInZone, latestDiaryEntry, reminderDefaults, reminderSnapshot } from '../frontend/src/reminder-model.js';
 
 const failure = (message, publicStatus = 400) => Object.assign(new Error(message), { publicStatus });
+const subscriptionId = subscription => subscription
+  ? createHash('sha256').update(subscription.endpoint).digest('hex') : null;
 
 export function pushConfig(env) {
   const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = env;
@@ -43,6 +45,14 @@ async function update(store, change) {
   throw failure('提醒设置刚刚有更新，请重试', 409);
 }
 
+export async function resolvePushConfig(store, env, productionUrl) {
+  if ([env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT].some(Boolean)) return pushConfig(env);
+  if (!URL.canParse(productionUrl) || new URL(productionUrl).protocol !== 'https:') return null;
+  const { state } = await update(store, ({ state }) =>
+    state.pushKeys ? null : { ...state, pushKeys: generateVAPIDKeys() });
+  return { ...state.pushKeys, subject: new URL(productionUrl).origin };
+}
+
 export async function reminderApi(storage, vapid, action, now = new Date()) {
   const { data } = await storage.load();
   const { state, first_used_at } = await update(storage.reminders, ({ state, first_used_at }) => {
@@ -72,9 +82,24 @@ export async function reminderApi(storage, vapid, action, now = new Date()) {
         if (!reminders.some(item => item.setting === setting && item.key === key)) return null;
         return { ...next, dismissed: { ...state.dismissed, [setting]: key } };
       }
-      case 'subscription':
+      case 'subscription': {
         if (action.value !== null && !vapid) throw failure('后台推送尚未配置', 503);
-        return { ...next, subscription: cleanSubscription(action.value) };
+        const subscription = cleanSubscription(action.value);
+        return { ...next, subscription, testPush: subscriptionId(subscription) === state.testPush?.subscriptionId ? state.testPush : null };
+      }
+      case 'test-push': {
+        if (!vapid || !state.subscription || subscriptionId(state.subscription) !== action.subscriptionId) {
+          throw failure('请先在此浏览器开启系统通知');
+        }
+        if (state.testPush && now.getTime() - Date.parse(state.testPush.requestedAt) < 60 * 60_000) {
+          throw failure('已有一条测试通知等待发送', 409);
+        }
+        if (state.lastTestPushAt && now.getTime() - Date.parse(state.lastTestPushAt) < 60_000) {
+          throw failure('请等一分钟后再发送测试通知', 429);
+        }
+        return { ...next, testPush: { subscriptionId: action.subscriptionId, requestedAt: now.toISOString() },
+          lastTestPushAt: now.toISOString() };
+      }
       default:
         throw failure('提醒操作无效');
     }
@@ -84,8 +109,40 @@ export async function reminderApi(storage, vapid, action, now = new Date()) {
     enabled: result.enabled, lastBackupAt: result.lastBackupAt,
     due: result.reminders.filter(item => !item.dismissed).map(({ sent, dismissed, ...item }) => item),
     publicKey: vapid?.publicKey ?? null,
-    subscriptionId: state.subscription ? createHash('sha256').update(state.subscription.endpoint).digest('hex') : null,
+    subscriptionId: subscriptionId(state.subscription),
+    testPending: Boolean(state.testPush && subscriptionId(state.subscription) === state.testPush.subscriptionId &&
+      now.getTime() - Date.parse(state.testPush.requestedAt) < 60 * 60_000),
   };
+}
+
+async function deliverTest(store, vapid, now, send) {
+  const { state, revision } = await store.read();
+  const { subscription, testPush } = state;
+  if (!testPush || now.getTime() - Date.parse(testPush.requestedAt) < 20_000) return;
+  if (!await store.update(revision, { ...state, testPush: null })) return;
+  if (!subscription || subscriptionId(subscription) !== testPush.subscriptionId ||
+    now.getTime() - Date.parse(testPush.requestedAt) >= 60 * 60_000) return;
+  try {
+    await send(subscription, JSON.stringify({ type: 'test' }), { vapidDetails: vapid, TTL: 3600, timeout: 5000 });
+  } catch (issue) {
+    const expired = [404, 410].includes(issue.statusCode);
+    await update(store, ({ state: value }) => {
+      if (subscriptionId(value.subscription) !== testPush.subscriptionId) return null;
+      return expired ? { ...value, subscription: null } : { ...value, testPush: value.testPush ?? testPush };
+    });
+    if (!expired) throw new Error('Test push delivery failed');
+  }
+}
+
+export async function runScheduledReminders(storage, vapid, now = new Date(), send = sendNotification) {
+  if (!vapid) return;
+  let failed = false;
+  for (const deliver of [() => deliverReminders(storage, vapid, now, send),
+    () => deliverTest(storage.reminders, vapid, now, send)]) {
+    try { await deliver(); } catch { failed = true; }
+  }
+  if (failed) throw new Error('Scheduled reminder delivery failed');
+  await update(storage.reminders, ({ state }) => ({ ...state, lastScheduledCheckAt: now.toISOString() }));
 }
 
 export async function deliverReminders(storage, vapid, now = new Date(), send = sendNotification) {

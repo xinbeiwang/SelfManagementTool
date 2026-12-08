@@ -144,6 +144,11 @@ test('reminder preferences are private, default off and persist across Functions
   });
   assert.deepEqual(initial.due, []);
   assert.equal(initial.publicKey, null);
+  const context = { deploy: { context: 'production' }, site: { url: 'https://journal.example' } };
+  assert.equal((await handler(request(path), context)).status, 401);
+  const production = await (await handler(request(path, 'GET', undefined, headers), context)).json();
+  assert.match(production.publicKey, /^[A-Za-z0-9_-]{87}$/);
+  assert.equal(production.privateKey, undefined);
   assert.equal((await handler(request(path, 'PATCH', {
     type: 'preferences', setting: 'backupReminderEnabled', enabled: true, timeZone: 'Europe/Berlin',
   }, headers))).status, 200);

@@ -35,9 +35,9 @@ done
 
 应用内提醒在解锁、切回页面、日期变化或保存记录后检查。四个开关默认关闭。浏览器无须授予通知权限即可使用卡片。
 
-后台系统通知需要 Production 的定时函数与一套固定的 VAPID 密钥。把 `VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY` 和 `VAPID_SUBJECT` 配置为 Netlify **Production / Functions** 环境变量，再重新部署。可以使用 `npx web-push generate-vapid-keys` 生成密钥。主体可填负责人的 `mailto:` 地址。将私钥标记为敏感值。浏览器只接收用于订阅的 VAPID 公钥。定时函数每小时第 15 分钟检查到期提醒，锁屏通知仅显示通用提示。设置页可以订阅当前浏览器，新的订阅会替换上一个设备的订阅。
+后台系统通知使用 Netlify Production 定时函数，每 15 分钟检查一次。正式站点首次使用提醒 API 或运行定时任务时，会生成独立的 VAPID 密钥并保存在 Supabase 私有提醒记录里，浏览器只获取公钥。已有一整套自管 VAPID 配置时，可以继续用 Netlify **Production / Functions** 的 `VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY` 和 `VAPID_SUBJECT`。设置页可以订阅当前浏览器，新的订阅会替换上一个设备的订阅。
 
-在 Production 解锁后，开启需要的提醒，再主动点击「开启系统通知」并在 Android Chrome 允许。关闭页面后，在 Netlify 的 `send-reminders` 函数日志确认定时调用，并在有到期提醒时确认系统收到通知。Netlify Deploy Preview 不会按时间表自动运行。
+用 Android Chrome 解锁正式站点，在「设置 → 提醒设置」选好提醒，再点击「开启系统通知」并允许通知。点击「发送测试通知」后关闭应用，等待下次定时检查。收到「后台通知测试成功」表示手机在应用关闭时也能接收。无需改动真实日记日期。普通锁屏通知仅显示通用提示。Netlify Deploy Preview 不会按时间表自动运行。
 
 用测试数据逐项验收应用内提醒：
 

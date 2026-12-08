@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateRequestDetails, generateVAPIDKeys } from 'web-push';
-import { deliverReminders, pushConfig, reminderApi } from './reminders.mjs';
+import { deliverReminders, pushConfig, reminderApi, resolvePushConfig, runScheduledReminders } from './reminders.mjs';
 
 const first_used_at = '2026-11-01T08:00:00Z';
 const clock = day => new Date(day + 'T09:00:00Z');
@@ -103,4 +103,42 @@ test('the scheduled dispatcher deduplicates sends and removes an expired subscri
   await deliverReminders(store, vapid, clock('2027-01-01'), send);
   assert.equal(count, 2);
   assert.equal((await store.reminders.read()).state.subscription, null);
+});
+
+test('production initializes one stable key pair and keeps private material out of the reminder API', async () => {
+  const store = fixture({});
+  const origin = 'https://journal.example';
+  assert.equal(await resolvePushConfig(store.reminders, {}), null);
+  const [first, second] = await Promise.all([
+    resolvePushConfig(store.reminders, {}, origin), resolvePushConfig(store.reminders, {}, origin),
+  ]);
+  assert.deepEqual(first, second);
+  assert.equal(first.subject, origin);
+  const result = await reminderApi(store, first, null);
+  assert.equal(result.publicKey, first.publicKey);
+  assert.ok(!JSON.stringify(result).includes(first.privateKey));
+});
+
+test('the queued test uses the same encrypted transport when the app is closed', async () => {
+  const store = fixture({});
+  const vapid = await resolvePushConfig(store.reminders, {}, 'https://journal.example');
+  const value = { endpoint: 'https://fcm.googleapis.com/fcm/send/demo',
+    keys: { p256dh: generateVAPIDKeys().publicKey, auth: Buffer.alloc(16).toString('base64url') } };
+  const clockTime = new Date('2026-12-08T10:00:00Z');
+  const saved = await reminderApi(store, vapid, { type: 'subscription', value }, clockTime);
+  const action = { type: 'test-push', subscriptionId: saved.subscriptionId };
+  assert.equal((await reminderApi(store, vapid, action, clockTime)).testPending, true);
+  await assert.rejects(reminderApi(store, vapid, action, clockTime), { publicStatus: 409 });
+  let deliveries = 0;
+  const send = async (target, payload, options) => {
+    assert.deepEqual(target, value);
+    assert.deepEqual(JSON.parse(payload), { type: 'test' });
+    assert.equal(generateRequestDetails(target, payload, options).headers['Content-Encoding'], 'aes128gcm');
+    deliveries++;
+  };
+  const checkAt = new Date('2026-12-08T10:15:00Z');
+  await Promise.all([runScheduledReminders(store, vapid, checkAt, send), runScheduledReminders(store, vapid, checkAt, send)]);
+  assert.equal(deliveries, 1);
+  assert.equal((await reminderApi(store, vapid, null, checkAt)).testPending, false);
+  assert.equal((await store.reminders.read()).state.lastScheduledCheckAt, checkAt.toISOString());
 });

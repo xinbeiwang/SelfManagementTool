@@ -70,6 +70,11 @@ async function subscriptionId(subscription) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('');
 }
 
+function pushKeyBytes(key) {
+  const base64 = key.replaceAll('-', '+').replaceAll('_', '/');
+  return Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')), value => value.charCodeAt(0));
+}
+
 export function ReminderSettings({ reminders, forecast }) {
   const formatDay = useDisplayDate();
   const { snapshot, saving, save, loadError, cloud } = reminders;
@@ -106,9 +111,18 @@ export function ReminderSettings({ reminders, forecast }) {
       if (result !== 'granted') return;
       registration = await navigator.serviceWorker.getRegistration();
       if (!registration?.active) throw new Error('应用正在准备通知，请刷新页面后重试。');
-      const previous = await registration.pushManager.getSubscription();
+      const applicationServerKey = pushKeyBytes(snapshot.publicKey);
+      let previous = await registration.pushManager.getSubscription();
+      if (previous) {
+        const existingKey = new Uint8Array(previous.options.applicationServerKey);
+        if (existingKey.length !== applicationServerKey.length ||
+          !existingKey.every((byte, index) => byte === applicationServerKey[index])) {
+          await previous.unsubscribe();
+          previous = null;
+        }
+      }
       const subscription = previous ?? await registration.pushManager.subscribe({
-        userVisibleOnly: true, applicationServerKey: snapshot.publicKey,
+        userVisibleOnly: true, applicationServerKey,
       });
       if (!previous) created = subscription;
       await save({ type: 'subscription', value: subscription.toJSON() });
@@ -138,12 +152,20 @@ export function ReminderSettings({ reminders, forecast }) {
   const subscribed = permission === 'granted' && browserSubscriptionId && snapshot?.subscriptionId === browserSubscriptionId;
   const canEnablePush = pushConfigured && !subscribed && ['default', 'granted'].includes(permission);
   const enabledCount = snapshot && reminderOptions.filter(([setting]) => snapshot.enabled[setting]).length;
+
+  async function queueTest() {
+    setFeedback('');
+    setError('');
+    try { await save({ type: 'test-push', subscriptionId: browserSubscriptionId }); }
+    catch (issue) { setError(issue.message); }
+  }
+
   return <>
     {snapshot && <>
       <p className="panel-description">{enabledCount ? `应用内提醒已开启 ${enabledCount} 项。` : '应用内提醒全部关闭。'}打开应用后会检查已开启的提醒。</p>
       <p className="panel-description">{!pushConfigured ? '后台系统通知尚未配置。'
         : permission === 'unsupported' ? '当前浏览器不支持系统通知，将使用应用内提醒。'
-        : permission === 'denied' ? '通知权限已被拒绝，请在浏览器设置中允许'
+        : permission === 'denied' ? '通知权限已被拒绝。请打开 Chrome 的「设置 → 网站设置 → 通知」，允许本站后返回。'
         : subscribed ? '此浏览器已订阅系统通知。'
         : '此浏览器尚未开启系统通知。'}</p>
     </>}
@@ -153,7 +175,12 @@ export function ReminderSettings({ reminders, forecast }) {
           disabled={saving || authorizing}>开启系统通知</button>}
       {snapshot?.subscriptionId &&
         <button className="soft-btn" onClick={disableNotifications} disabled={saving || authorizing}>关闭系统通知</button>}
+      {subscribed && pushConfigured && <button className="soft-btn" onClick={queueTest}
+        disabled={saving || authorizing || snapshot.testPending}>发送测试通知</button>}
     </div>}
+    {subscribed && snapshot.testPending && <p className="panel-description" role="status">
+      测试通知已排队。现在可以关闭应用，等待下次定时检查，通常在 15 分钟内。
+    </p>}
     {!cloud && <p className="panel-description">提醒设置需要连接 Supabase。</p>}
     {loadError && <p className="error-text" role="alert">{loadError}</p>}
     {reminderOptions.map(([setting, label, description], index) => <div key={setting}>

@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
 import { CalendarDays, CalendarHeart, Check, ChevronRight, CircleAlert, Flower2, Settings as SettingsIcon, Sun } from 'lucide-react';
 import { UnlockGate } from './unlock.jsx';
@@ -20,6 +20,12 @@ const nav = [
 const route = () => window.location.hash.slice(1) || '/today';
 const insert = (items, newItem) => [newItem, ...items.filter(item => item.id !== newItem.id)];
 const isCalendar = path => path === '/timeline' || path === '/calendar' || path.startsWith('/calendar/');
+const compactViewport = window.matchMedia('(max-width: 700px)');
+const isCompact = () => compactViewport.matches;
+function watchCompactViewport(listener) {
+  compactViewport.addEventListener('change', listener);
+  return () => compactViewport.removeEventListener('change', listener);
+}
 
 function Navigation({ path }) {
   const active = isCalendar(path) || path.startsWith('/day/') ? '/calendar' : path;
@@ -34,6 +40,7 @@ function Navigation({ path }) {
 }
 
 function App({ onLock }) {
+  const compact = useSyncExternalStore(watchCompactViewport, isCompact);
   const [path, setPath] = useState(route);
   const [today, setToday] = useState(dateKey);
   const [state, setState] = useState({ data: initialData, revision: 0 });
@@ -160,8 +167,8 @@ function App({ onLock }) {
   const journalProps = { entries: textEntries, onSave: saveInline, onRemove: removeInline, busy };
   const todayContent = <>
     <div className="section-heading"><h2>{detail ? '日记' : '今日日记'}</h2>{detail && <span>{textEntries.length} 条文字记录</span>}</div>
-    <JournalSections key={day} {...journalProps} quickRequest={quickRequest}>
-      <JournalPhotos entries={entries} onAdd={addPhotos} onChange={changePhoto} onPhoto={viewPhoto} busy={busy}/>
+    <JournalSections key={day} {...journalProps} compact={compact} quickRequest={quickRequest}>
+      <JournalPhotos entries={entries} onAdd={addPhotos} onChange={changePhoto} onPhoto={viewPhoto} busy={busy} compact={compact}/>
     </JournalSections>
     <BodyPanel key={day + '-body'} detail={detail} items={observations} cycle={cycleForDay}
       onCycle={day <= today ? () => setModal({ kind: 'cycle', date: day, item: cycleForDay }) : undefined}
@@ -181,10 +188,10 @@ function App({ onLock }) {
         : path === '/cycle' ? <CyclePage today={today} data={data} onCycle={target => setModal({ kind: 'cycle', ...target })}
           onObservation={observation} deleteCycle={item => remove('cycles', item, '经期记录')} deleteObservation={removeObservation}/>
         : path === '/settings' ? <Settings data={data} mode={storage.mode} onChange={commit} onPhoto={viewPhoto} onLock={onLock} busy={notice?.kind === 'busy'}/>
-        : detail ? <Detail day={day} onAdd={add}
+        : detail ? <Detail day={day} onAdd={add} compact={compact}
           empty={!entries.length && !observations.length}>{todayContent}</Detail>
         : path.startsWith('/day/') ? <div className="empty-panel"><h1>日期无效</h1><a className="text-btn" href="#/calendar">返回日历</a></div>
-        : <Today today={today} entries={textEntries} onAdd={add}>{todayContent}</Today>}
+        : <Today today={today} entries={textEntries} onAdd={add} compact={compact}>{todayContent}</Today>}
     </main>
     {notice && !notice.inline && <div className={`toast ${notice.kind}`} role="status">{notice.kind === 'ok' ? <><Check size={17}/> 已保存</> :
       notice.kind === 'busy' ? '正在保存…' : <button onClick={notice.retry}><CircleAlert size={17}/> 保存失败，点击重试</button>}</div>}

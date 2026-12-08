@@ -1,5 +1,5 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, BookOpen, Camera, Coffee, Feather, Heart, ImagePlus, Images, MoonStar, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowLeft, BookOpen, Camera, ChevronDown, Coffee, Feather, Heart, ImagePlus, Images, MoonStar, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
 import { formatDay, newId, sectionFor, sections } from './model.js';
 import { readPhoto } from './persistence.js';
 
@@ -34,7 +34,22 @@ export function Modal({ title, children, onClose, className = '' }) {
   </dialog>;
 }
 
-export function JournalPhotos({ entries, onAdd, onChange, onPhoto, busy }) {
+function JournalCard({ title, icon, count, compact, className = '', children }) {
+  const [expanded, setExpanded] = useState(false);
+  const contentId = useId();
+  const label = <>{icon}<span>{title}</span>{count && <span className="small-label">{count}</span>}</>;
+  return <section className={`section-card inline-section ${className}`} aria-label={title}>
+    <h3 className="inline-section-header">
+      {compact ? <button type="button" className="inline-section-toggle" aria-expanded={expanded} aria-controls={contentId}
+        onClick={() => setExpanded(open => !open)}>
+        {label}<ChevronDown size={17} className="inline-section-chevron" aria-hidden="true"/>
+      </button> : label}
+    </h3>
+    <div id={contentId} className="journal-card-content" hidden={compact && !expanded}>{children}</div>
+  </section>;
+}
+
+export function JournalPhotos({ entries, onAdd, onChange, onPhoto, busy, compact }) {
   const [reading, setReading] = useState(false);
   const [status, setStatus] = useState(null);
   const fileInput = useRef(null);
@@ -74,12 +89,9 @@ export function JournalPhotos({ entries, onAdd, onChange, onPhoto, busy }) {
     finally { setReading(false); }
   }
 
-  return <section className="section-card inline-section journal-photos" aria-label="图片">
-    <header className="inline-section-header">
-      <span className="section-icon blue"><Images size={21} strokeWidth={1.75}/></span>
-      <h3>图片</h3>
-      {images.length > 0 && <span className="small-label">{images.length} 张</span>}
-    </header>
+  return <JournalCard title="图片" compact={compact} className="journal-photos"
+    icon={<span className="section-icon blue"><Images size={21} strokeWidth={1.75}/></span>}
+    count={images.length > 0 ? `${images.length} 张` : undefined}>
     {images.length > 0 && <div className="editor-photos">
       {images.map(item => <div key={item.photo.id}>
         <button type="button" className="editor-photo-preview" aria-label={`预览 ${item.photo.name}`}
@@ -104,7 +116,7 @@ export function JournalPhotos({ entries, onAdd, onChange, onPhoto, busy }) {
       {status && <span className={status.kind === 'error' ? 'error-text' : 'small-label'} role="status">{status.label}</span>}
       {status?.retry && <button type="button" className="text-btn" onClick={status.retry} disabled={disabled}>重试</button>}
     </div>
-  </section>;
+  </JournalCard>;
 }
 
 function InlineEntry({ entry, section, busy, onSave, onDelete, focus }) {
@@ -141,7 +153,7 @@ function InlineEntry({ entry, section, busy, onSave, onDelete, focus }) {
   </form>;
 }
 
-function JournalSection({ section, entries, busy, onSave, onRemove, quickRequest = 0 }) {
+function JournalSection({ section, entries, busy, onSave, onRemove, compact, quickRequest = 0 }) {
   const [added, setAdded] = useState(0);
   const [handledRequest, setHandledRequest] = useState(quickRequest);
   const adding = added + quickRequest - handledRequest;
@@ -162,12 +174,8 @@ function JournalSection({ section, entries, busy, onSave, onRemove, quickRequest
   const save = (id, content, editing) => run(() => onSave(section.id, id, content, editing));
   const remove = ids => run(() => onRemove(section.id, ids));
 
-  return <section className="section-card inline-section" aria-label={section.label}>
-    <header className="inline-section-header">
-      <SectionIcon id={section.id}/>
-      <h3>{section.label}</h3>
-      {entries.length > 0 && <span className="small-label">{entries.length} 条记录</span>}
-    </header>
+  return <JournalCard title={section.label} compact={compact} icon={<SectionIcon id={section.id}/>}
+    count={entries.length > 0 ? `${entries.length} 条记录` : undefined}>
     {entries.map(entry => <InlineEntry key={entry.id} entry={entry} section={section} busy={disabled}
       onSave={save} onDelete={remove}/>)}
     {(!entries.length || adding > 0) && <InlineEntry section={section} focus={adding} busy={disabled}
@@ -188,41 +196,42 @@ function JournalSection({ section, entries, busy, onSave, onRemove, quickRequest
       </div>}
       {status && <span className={status.kind === 'error' ? 'error-text' : 'small-label'} role="status">{status.label}</span>}
     </footer>}
-  </section>;
+  </JournalCard>;
 }
 
-export function JournalSections({ entries, onSave, onRemove, busy, quickRequest, children, bodyOnly = false }) {
+export function JournalSections({ entries, onSave, onRemove, busy, compact, quickRequest, children, bodyOnly = false }) {
   return <div className={bodyOnly ? 'body-journal' : 'sections-grid'}>
     {sections.filter(section => (section.id === 'body') === bodyOnly).map(section =>
       <JournalSection key={section.id} section={section} entries={entries.filter(entry => entry.section === section.id)}
-        onSave={onSave} onRemove={onRemove} busy={busy} quickRequest={section.id === 'quick_note' ? quickRequest : undefined}/>)}
+        onSave={onSave} onRemove={onRemove} busy={busy} compact={compact}
+        quickRequest={section.id === 'quick_note' ? quickRequest : undefined}/>)}
     {children}
   </div>;
 }
 
-export function Today({ today, entries, onAdd, children }) {
+export function Today({ today, entries, onAdd, compact, children }) {
   return <>
     <header className="page-heading today-heading">
       <div><div className="date-line">{formatDay(today, { year: 'numeric', month: 'long', day: 'numeric' })}<span></span>{formatDay(today, { weekday: 'long' })}</div>
         <h1>今天</h1></div>
       <div className="daily-count"><span></span>今日 {entries.length} 条记录</div>
     </header>
-    <section className="hero">
+    {!compact && <section className="hero">
       <div className="hero-art" aria-hidden="true"></div>
       <div className="hero-copy"><h2>给今天留一笔</h2><p>想到什么，就记下什么。</p>
         <button className="primary-btn hero-btn" onClick={() => onAdd()}><Plus size={20}/> 随手记录</button>
       </div>
-    </section>
+    </section>}
     {children}
   </>;
 }
 
-export function Detail({ day, onAdd, empty, children }) {
+export function Detail({ day, onAdd, compact, empty, children }) {
   return <>
     <a className="text-btn back-link" href={`#/calendar/${day.slice(0, 7)}`}><ArrowLeft size={17}/> 返回日历</a>
     <header className="page-heading">
       <div><div className="date-line">{formatDay(day, { weekday: 'long' })}</div><h1>{formatDay(day, { year: 'numeric', month: 'long', day: 'numeric' })}</h1></div>
-      <button className="primary-btn" onClick={() => onAdd()}><Plus size={19}/> 随手记录</button>
+      {!compact && <button className="primary-btn" onClick={() => onAdd()}><Plus size={19}/> 随手记录</button>}
     </header>
     {empty && <p className="empty-panel day-empty">这一天还没有记录，开始写下第一条内容吧。</p>}
     {children}

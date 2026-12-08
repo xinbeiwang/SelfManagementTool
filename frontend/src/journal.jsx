@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { ArrowDown, ArrowLeft, ArrowRight, BookOpen, Camera, ChevronDown, Coffee, Feather, Heart, ImagePlus, Images, MoonStar, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { formatDay, newId, sectionFor, sections, symptoms } from './model.js';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ArrowDown, ArrowLeft, BookOpen, Camera, Coffee, Feather, Heart, ImagePlus, Images, MoonStar, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
+import { formatDay, newId, sectionFor, sections } from './model.js';
 import { readPhoto } from './persistence.js';
 
 export const sectionIcons = {
@@ -34,130 +34,169 @@ export function Modal({ title, children, onClose, className = '' }) {
   </dialog>;
 }
 
-export function EntryEditor({ target, onClose, onSave }) {
-  const starting = target.entry;
-  const [content, setContent] = useState(starting?.content ?? '');
-  const [section, setSection] = useState(starting?.section ?? target.section ?? 'quick_note');
-  const [images, setImages] = useState(starting?.images ?? []);
-  const [saving, setSaving] = useState(false);
+export function JournalPhotos({ entries, onAdd, onChange, onPhoto, busy }) {
   const [reading, setReading] = useState(false);
-  const [error, setError] = useState('');
-  const chosenId = useRef(starting?.id ?? newId());
+  const [status, setStatus] = useState(null);
   const fileInput = useRef(null);
   const cameraInput = useRef(null);
   const replaceInput = useRef(null);
   const replacing = useRef(null);
-  const dirty = content !== (starting?.content ?? '') || section !== (starting?.section ?? target.section ?? 'quick_note') ||
-    images !== starting?.images && (images.length > 0 || (starting?.images?.length ?? 0) > 0);
-  function close() {
-    if (!saving && (!dirty || window.confirm('有内容尚未保存。确定关闭吗？'))) onClose();
+  const images = entries.flatMap(entry => entry.images.map(photo => ({ entryId: entry.id, photo })));
+  const disabled = busy || reading || status?.kind === 'busy';
+
+  async function save(change) {
+    setStatus({ kind: 'busy', label: '正在保存图片' });
+    try {
+      await change();
+      setStatus({ kind: 'ok', label: '已保存' });
+    } catch (issue) {
+      setStatus({ kind: 'error', label: `保存失败 · ${issue.message}`, retry: () => save(change) });
+    }
   }
-  async function pick(event, replacingId = null) {
+
+  async function pick(event, target = null) {
     const files = Array.from(event.target.files ?? []);
     event.target.value = '';
     if (!files.length) return;
-    if (!replacingId && images.length + files.length > 6) {
-      setError('每条记录最多上传 6 张图片');
+    if (files.length > 6) {
+      setStatus({ kind: 'error', label: '一次最多上传 6 张图片' });
       return;
     }
-    setError('');
     setReading(true);
+    setStatus(null);
     try {
       const photos = await Promise.all(files.map(async file => ({
         id: newId(), name: file.name, src: await readPhoto(file),
       })));
-      setImages(previous => replacingId
-        ? previous.map(photo => photo.id === replacingId ? photos[0] : photo)
-        : [...previous, ...photos]);
-    } catch (issue) { setError(issue.message); }
+      const entryId = target?.entryId ?? newId();
+      await save(target ? () => onChange(entryId, target.photo.id, photos[0]) : () => onAdd(entryId, photos));
+    } catch (issue) { setStatus({ kind: 'error', label: issue.message }); }
     finally { setReading(false); }
   }
+
+  return <section className="section-card inline-section journal-photos" aria-label="图片">
+    <header className="inline-section-header">
+      <span className="section-icon blue"><Images size={21} strokeWidth={1.75}/></span>
+      <h3>图片</h3>
+      {images.length > 0 && <span className="small-label">{images.length} 张</span>}
+    </header>
+    {images.length > 0 && <div className="editor-photos">
+      {images.map(item => <div key={item.photo.id}>
+        <button type="button" className="editor-photo-preview" aria-label={`预览 ${item.photo.name}`}
+          onClick={() => onPhoto(item.photo)}><img src={item.photo.src} alt={item.photo.name} loading="lazy"/></button>
+        <div className="photo-actions">
+          <button type="button" className="icon-btn" aria-label={`替换图片 ${item.photo.name}`} disabled={disabled} onClick={() => {
+            replacing.current = item;
+            replaceInput.current.click();
+          }}><ImagePlus size={16}/></button>
+          <button type="button" className="icon-btn" aria-label={`删除图片 ${item.photo.name}`} disabled={disabled} onClick={() => {
+            if (window.confirm('确定删除这张图片吗？')) void save(() => onChange(item.entryId, item.photo.id, null));
+          }}><X size={16}/></button>
+        </div>
+      </div>)}
+    </div>}
+    <input hidden ref={fileInput} type="file" accept="image/*" multiple onChange={event => pick(event)} />
+    <input hidden ref={cameraInput} type="file" accept="image/*" capture="environment" onChange={event => pick(event)} />
+    <input hidden ref={replaceInput} type="file" accept="image/*" onChange={event => pick(event, replacing.current)} />
+    <div className="journal-photo-actions">
+      <button type="button" className="soft-btn" onClick={() => fileInput.current.click()} disabled={disabled}><ImagePlus size={17}/> 添加图片</button>
+      <button type="button" className="icon-btn bordered" aria-label="拍照" onClick={() => cameraInput.current.click()} disabled={disabled}><Camera size={19}/></button>
+      {status && <span className={status.kind === 'error' ? 'error-text' : 'small-label'} role="status">{status.label}</span>}
+      {status?.retry && <button type="button" className="text-btn" onClick={status.retry} disabled={disabled}>重试</button>}
+    </div>
+  </section>;
+}
+
+function InlineEntry({ entry, section, busy, onSave, onDelete, focus }) {
+  const [text, setText] = useState(null);
+  const input = useRef(null);
+  const draftId = useRef(null);
+  const content = text ?? entry?.content ?? '';
+  const canSave = text !== null && content.trim() !== (entry?.content ?? '');
+
+  useLayoutEffect(() => { if (focus) input.current?.focus(); }, [focus]);
+
   async function submit(event) {
     event.preventDefault();
-    if (saving || reading || !content.trim() && !images.length) return;
-    setSaving(true);
-    setError('');
-    try {
-      const updatedAt = new Date().toISOString();
-      await onSave({ id: chosenId.current, date: target.date, section, content: content.trim(), images,
-        createdAt: starting?.createdAt ?? updatedAt, updatedAt });
-      onClose();
-    } catch (issue) {
-      setError(`保存失败，点击保存重试。 ${issue.message}`);
-    } finally { setSaving(false); }
+    if (busy || !canSave) return;
+    draftId.current ??= entry?.id ?? newId();
+    if (await onSave(draftId.current, content.trim(), Boolean(entry))) {
+      setText(null);
+      draftId.current = null;
+    }
   }
-  return <Modal title={starting ? '编辑记录' : '随手记录'} onClose={close}>
-    <form onSubmit={submit} className="editor">
-      <textarea autoFocus aria-label="记录内容" placeholder="今天想记下什么？" value={content}
-        onChange={event => setContent(event.target.value)} rows={6} maxLength={20000} />
-      <label className="form-field">分类 <span>可选</span>
-        <select value={section} onChange={event => setSection(event.target.value)}>
-          <option value="quick_note">随手文字</option>
-          {sections.filter(item => item.id !== 'quick_note').map(item =>
-            <option value={item.id} key={item.id}>{item.label}</option>)}
-        </select>
-      </label>
-      {!!images.length && <div className="editor-photos">
-        {images.map(photo => <div key={photo.id}>
-          <img src={photo.src} alt={photo.name} />
-          <div className="photo-actions">
-            <button type="button" className="icon-btn" aria-label="替换图片" disabled={reading || saving} onClick={() => {
-              replacing.current = photo.id;
-              replaceInput.current.click();
-            }}><ImagePlus size={16}/></button>
-            <button type="button" className="icon-btn" aria-label="删除图片" disabled={reading || saving}
-              onClick={() => setImages(previous => previous.filter(item => item.id !== photo.id))}><X size={16}/></button>
-          </div>
-        </div>)}
-      </div>}
-      <input hidden ref={fileInput} type="file" accept="image/*" multiple onChange={event => pick(event)} />
-      <input hidden ref={cameraInput} type="file" accept="image/*" capture="environment" onChange={event => pick(event)} />
-      <input hidden ref={replaceInput} type="file" accept="image/*" onChange={event => pick(event, replacing.current)} />
-      {error && <p className="error-text" role="alert">{error}</p>}
-      <div className="editor-footer">
-        <div className="action-group">
-          <button type="button" className="soft-btn" onClick={() => fileInput.current.click()} disabled={reading || saving}><ImagePlus size={17}/> 添加图片</button>
-          <button type="button" className="icon-btn bordered" aria-label="拍照" onClick={() => cameraInput.current.click()} disabled={reading || saving}><Camera size={19}/></button>
-        </div>
-        <button className="primary-btn" disabled={saving || reading || !content.trim() && !images.length}>{saving ? '正在保存…' : reading ? '正在读取…' : '保存记录'}</button>
-      </div>
-    </form>
-  </Modal>;
-}
 
-function Entry({ entry, onEdit, onDelete, onPhoto }) {
-  return <article className="entry">
-    <div className="entry-meta">
-      <time dateTime={entry.updatedAt} title={new Date(entry.updatedAt).toLocaleString('zh-CN')}>最后修改 {new Date(entry.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}</time>
-      <div className="action-group">
-        <button className="icon-btn" aria-label="编辑记录" onClick={() => onEdit(entry)}><Pencil size={15}/></button>
-        <button className="icon-btn danger" aria-label="删除记录" onClick={() => onDelete(entry)}><Trash2 size={15}/></button>
-      </div>
+  return <form className="editor inline-entry" onSubmit={submit}>
+    {entry && <time dateTime={entry.updatedAt} title={new Date(entry.updatedAt).toLocaleString('zh-CN')}>
+      最后修改 {new Date(entry.updatedAt).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' })}
+    </time>}
+    <textarea ref={input} aria-label={`${section.label} · ${entry ? '内容' : '新记录'}`} placeholder={section.hint}
+      rows={3} maxLength={20000} value={content} disabled={busy} onChange={event => setText(event.target.value)}/>
+    <div className="inline-entry-actions">
+      {entry && <button type="button" className="text-btn danger" disabled={busy} onClick={() => {
+        if (window.confirm('确定删除这条文字记录吗？')) void onDelete([entry.id]);
+      }}><Trash2 size={16}/> 删除记录</button>}
+      <button className="primary-btn" disabled={busy || !canSave}>保存</button>
     </div>
-    {entry.content && <p>{entry.content}</p>}
-    {!!entry.images.length && <div className="entry-photos">{entry.images.map(photo =>
-      <button key={photo.id} className="photo-thumb" onClick={() => onPhoto(photo)} aria-label={`预览 ${photo.name}`}><img loading="lazy" src={photo.src} alt={photo.name}/></button>)}</div>}
-  </article>;
+  </form>;
 }
 
-export function JournalSections({ entries, onAdd, onEdit, onDelete, onPhoto }) {
-  return <div className="sections-grid">
-    {sections.filter((section, index) => index < 6 || entries.some(entry => entry.section === section.id)).map(section => {
-      const notes = entries.filter(entry => entry.section === section.id);
-      return <details className="section-card" key={section.id}>
-        <summary>
-          <SectionIcon id={section.id} />
-          <div className="section-label"><h3>{section.label}</h3>
-            <p>{notes.length ? `${notes.length} 条记录 · ${notes[0].content || '图片'}` : section.hint}</p>
-          </div>
-          <ChevronDown className="summary-chevron" size={17}/>
-        </summary>
-        <div className="section-content">
-          {notes.map(entry => <Entry key={entry.id} entry={entry} onEdit={onEdit} onDelete={onDelete} onPhoto={onPhoto}/>)}
-          <button className="text-btn" onClick={() => onAdd(section.id)}><Plus size={16}/> 新增{section.label === '随手文字' ? '记录' : section.label + '记录'}</button>
-        </div>
-      </details>;
-    })}
+function JournalSection({ section, entries, busy, onSave, onRemove, quickRequest = 0 }) {
+  const [added, setAdded] = useState(0);
+  const [handledRequest, setHandledRequest] = useState(quickRequest);
+  const adding = added + quickRequest - handledRequest;
+  const addOne = () => setAdded(current => current + 1);
+  const [status, setStatus] = useState(null);
+  async function run(action) {
+    setStatus({ kind: 'busy', label: '正在保存' });
+    try {
+      await action();
+      setStatus({ kind: 'ok', label: '已保存' });
+      return true;
+    } catch (issue) {
+      setStatus({ kind: 'error', label: `保存失败 · ${issue.message}` });
+      return false;
+    }
+  }
+  const disabled = busy || status?.kind === 'busy';
+  const save = (id, content, editing) => run(() => onSave(section.id, id, content, editing));
+  const remove = ids => run(() => onRemove(section.id, ids));
+
+  return <section className="section-card inline-section" aria-label={section.label}>
+    <header className="inline-section-header">
+      <SectionIcon id={section.id}/>
+      <h3>{section.label}</h3>
+      {entries.length > 0 && <span className="small-label">{entries.length} 条记录</span>}
+    </header>
+    {entries.map(entry => <InlineEntry key={entry.id} entry={entry} section={section} busy={disabled}
+      onSave={save} onDelete={remove}/>)}
+    {(!entries.length || adding > 0) && <InlineEntry section={section} focus={adding} busy={disabled}
+      onSave={async (id, content) => {
+        const saved = await save(id, content, false);
+        if (saved) {
+          setAdded(0);
+          setHandledRequest(quickRequest);
+        }
+        return saved;
+      }}/>}
+    {(entries.length > 0 || status) && <footer className="inline-section-footer">
+      {entries.length > 0 && <div className="action-group wrap">
+        {!adding && <button className="text-btn" disabled={disabled} onClick={addOne}><Plus size={16}/> 新增一条</button>}
+        <button className="text-btn danger" disabled={disabled} onClick={() => {
+          if (window.confirm(`确定清空「${section.label}」中的文字记录吗？`)) void remove(entries.map(entry => entry.id));
+        }}>清空模块</button>
+      </div>}
+      {status && <span className={status.kind === 'error' ? 'error-text' : 'small-label'} role="status">{status.label}</span>}
+    </footer>}
+  </section>;
+}
+
+export function JournalSections({ entries, onSave, onRemove, busy, quickRequest, children, bodyOnly = false }) {
+  return <div className={bodyOnly ? 'body-journal' : 'sections-grid'}>
+    {sections.filter(section => (section.id === 'body') === bodyOnly).map(section =>
+      <JournalSection key={section.id} section={section} entries={entries.filter(entry => entry.section === section.id)}
+        onSave={onSave} onRemove={onRemove} busy={busy} quickRequest={section.id === 'quick_note' ? quickRequest : undefined}/>)}
+    {children}
   </div>;
 }
 
@@ -178,51 +217,15 @@ export function Today({ today, entries, onAdd, children }) {
   </>;
 }
 
-export function Detail({ day, photos, onPhoto, onAdd, children }) {
+export function Detail({ day, onAdd, empty, children }) {
   return <>
-    <a className="text-btn back-link" href="#/timeline"><ArrowLeft size={17}/> 返回时间线</a>
+    <a className="text-btn back-link" href={`#/calendar/${day.slice(0, 7)}`}><ArrowLeft size={17}/> 返回日历</a>
     <header className="page-heading">
       <div><div className="date-line">{formatDay(day, { weekday: 'long' })}</div><h1>{formatDay(day, { year: 'numeric', month: 'long', day: 'numeric' })}</h1></div>
       <button className="primary-btn" onClick={() => onAdd()}><Plus size={19}/> 随手记录</button>
     </header>
-    {!!photos.length && <section className="panel detail-photos" aria-label="当天的图片">
-      <div className="panel-heading"><h2><Images size={18}/> 图片</h2><span className="small-label">{photos.length} 张</span></div>
-      <div className="entry-photos">{photos.map(photo => <button key={photo.id} className="photo-thumb"
-        aria-label={`打开原图 ${photo.name}`} onClick={() => onPhoto(photo)}><img src={photo.src} alt={photo.name} loading="lazy"/></button>)}</div>
-    </section>}
+    {empty && <p className="empty-panel day-empty">这一天还没有记录，开始写下第一条内容吧。</p>}
     {children}
-  </>;
-}
-
-const filters = [['all', '全部'], ['photo', '有图片'], ['body', '身体记录']];
-
-export function Timeline({ entries, observations, today }) {
-  const [filter, setFilter] = useState('all');
-  const visible = entries.filter(entry => filter === 'all' || filter === 'photo' && entry.images.length || filter === 'body' && entry.section === 'body');
-  const dates = [...new Set([...visible.map(entry => entry.date), ...filter !== 'photo' ? observations.map(item => item.date) : []])].sort().reverse();
-  return <>
-    <header className="page-heading"><div><h1>时间线</h1><p>按日期翻阅你的生活记录。</p></div></header>
-    <div className="tabs" aria-label="筛选记录">{filters.map(([id, label]) =>
-      <button key={id} className={id === filter ? 'active' : ''} aria-pressed={id === filter} onClick={() => setFilter(id)}>{label}</button>)}</div>
-    {!dates.length && <div className="empty-panel"><span className="section-icon lilac"><BookOpen size={24}/></span>
-      <h2>{filter === 'all' ? '还没有日记' : '没有符合条件的记录'}</h2>
-      {filter === 'all' && <a className="text-btn" href="#/today">去写第一条记录 <ArrowRight size={16}/></a>}</div>}
-    <div className="timeline-list">{dates.map(date => {
-      const notes = visible.filter(entry => entry.date === date);
-      const tags = filter === 'photo' ? [] : [...new Set(observations.filter(item => item.date === date).flatMap(item =>
-        item.events.length ? item.events.map(event => symptoms[event.type]) : ['身体状态']))];
-      return <a className="day-card" href={`#/day/${date}`} key={date}>
-        <div className="day-card-heading"><div><h2>{formatDay(date, { year: date.slice(0, 4) === today.slice(0, 4) ? undefined : 'numeric', month: 'long', day: 'numeric' })}</h2>
-          <span>{formatDay(date, { weekday: 'long' })}</span></div><ArrowRight size={17}/></div>
-        {notes.map(note => <div className="timeline-note" key={note.id}>
-          <span className={`tag ${sectionFor(note.section).color}`}>{sectionFor(note.section).label}</span>
-          {note.content && <p>{note.content}</p>}
-          {!!note.images.length && <div className="timeline-photos">{note.images.slice(0, 4).map(photo =>
-            <img key={photo.id} src={photo.src} alt={photo.name} loading="lazy"/>)}</div>}
-        </div>)}
-        {!!tags.length && <div className="tags">{tags.map(tag => <span className="tag pink" key={tag}>{tag}</span>)}</div>}
-      </a>;
-    })}</div>
   </>;
 }
 

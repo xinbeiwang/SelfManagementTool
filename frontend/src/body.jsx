@@ -81,7 +81,7 @@ function Observation({ item, onEdit, onDelete }) {
   </article>;
 }
 
-export function BodyPanel({ detail, items, cycle, onCycle, onAdd, onEdit, onDelete }) {
+export function BodyPanel({ detail, items, cycle, onCycle, onAdd, onEdit, onDelete, children }) {
   return <details className="body-panel section-card">
     <summary><span className="section-icon pink"><HeartPulse size={21} strokeWidth={1.75}/></span>
       <div className="section-label"><h3>身体与周期{detail ? '记录' : ''}</h3><p>记录身体感受，了解周期变化</p></div>
@@ -90,6 +90,7 @@ export function BodyPanel({ detail, items, cycle, onCycle, onAdd, onEdit, onDele
     <div className="section-content">
       {cycle && <p className="panel-description">已记录经期 · {formatDay(cycle.start)}{cycle.end ? `至${formatDay(cycle.end)}` : '开始'}</p>}
       {items.map(item => <Observation key={item.id} item={item} onEdit={onEdit} onDelete={onDelete}/>)}
+      {children}
       <div className="action-group wrap"><button className="text-btn" onClick={onAdd}><Plus size={16}/> 记录身体状态</button>
         {onCycle && <button className="text-btn" onClick={onCycle}><Plus size={16}/> {cycle ? '编辑经期' : '记录经期'}</button>}
         <a className="text-btn muted" href="#/cycle"><CalendarDays size={16}/> 查看周期</a></div>

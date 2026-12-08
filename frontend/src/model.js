@@ -1,12 +1,12 @@
 export const sections = [
   { id: 'sleep', label: '睡眠', hint: '记录入睡、醒来和睡眠感受', color: 'lilac' },
-  { id: 'food', label: '饮食', hint: '记下今天吃过的东西', color: 'peach' },
-  { id: 'reading', label: '阅读', hint: '收藏读到的句子与想法', color: 'blue' },
-  { id: 'gratitude', label: '感恩', hint: '记下一个值得感谢的瞬间', color: 'pink' },
-  { id: 'life', label: '生活记录', hint: '留住日常里的小片段', color: 'green' },
-  { id: 'reflection', label: '灵感与反思', hint: '安放突然冒出来的想法', color: 'yellow' },
-  { id: 'quick_note', label: '随手文字', hint: '', color: 'lilac' },
-  { id: 'body', label: '身体状态', hint: '', color: 'pink' },
+  { id: 'food', label: '饮食', hint: '记录今天吃过的东西', color: 'peach' },
+  { id: 'reading', label: '阅读', hint: '记录读到的内容和想法', color: 'blue' },
+  { id: 'gratitude', label: '感恩', hint: '记录值得感谢的瞬间', color: 'pink' },
+  { id: 'life', label: '生活记录', hint: '记录今天发生的事情', color: 'green' },
+  { id: 'reflection', label: '灵感与反思', hint: '记录突然想到的想法', color: 'yellow' },
+  { id: 'quick_note', label: '随手文字', hint: '随手记下你想留存的文字', color: 'lilac' },
+  { id: 'body', label: '身体状态', hint: '记录身体感受', color: 'pink' },
 ];
 
 export const symptoms = {

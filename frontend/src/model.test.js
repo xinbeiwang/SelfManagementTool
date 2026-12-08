@@ -17,29 +17,53 @@ test('cycle history derives length from successive starts and includes both peri
   ], '2026-12-03');
   assert.equal(view.avgCycle, 30);
   assert.equal(view.avgPeriod, 5);
-  assert.equal(view.nextDate, '2026-12-18');
+  assert.equal(view.nextDate, null);
   assert.equal(view.completeCount, 2);
-  assert.deepEqual(view.window, ['2026-12-02', '2026-12-06']);
+  assert.equal(view.ovulationDate, null);
+  assert.equal(view.window, null);
 });
 
-test('predictions use intervals between adjacent complete records and show wide variation', () => {
+test('predictions use the latest three complete records and show wide variation', () => {
   const first = { start: '2026-07-01', end: '2026-07-01', cycleLength: 99 };
   const second = { start: '2026-07-25', end: '2026-07-30' };
   const third = { start: '2026-08-28', end: '2026-09-02' };
-  const view = cycleView([third, first, second], '2026-09-03');
-  assert.equal(view.history.at(-1).periodLength, 1);
-  assert.equal(view.history.at(-1).cycleLength, 24);
-  assert.equal(view.avgCycle, 29);
-  assert.equal(view.avgPeriod, 4);
-  assert.deepEqual([view.minCycle, view.maxCycle], [24, 34]);
+  const older = { start: '2026-06-11', end: '2026-06-15' };
+  const laterIncomplete = { start: '2026-09-13', end: null };
+  const view = cycleView([third, first, older, second, laterIncomplete], '2026-09-03');
+  assert.equal(view.history.at(-2).periodLength, 1);
+  assert.equal(view.history.at(-2).cycleLength, 24);
+  assert.equal(view.avgCycle, 26);
+  assert.equal(view.avgPeriod, 5);
+  assert.equal(view.predictionAverage, 29);
+  assert.deepEqual([view.minCycle, view.maxCycle], [20, 34]);
   assert.deepEqual(view.range, ['2026-09-21', '2026-10-01']);
   assert.equal(view.nextDate, '2026-09-26');
-  assert.equal(cycleView([first]).nextDate, null);
+  assert.equal(view.ovulationDate, '2026-09-12');
+  assert.deepEqual(view.window, ['2026-09-07', '2026-09-13']);
+  assert.equal(cycleView([first]).window, null);
   const incomplete = cycleView([first, { ...second, end: '' }, third]);
   assert.equal(incomplete.completeCount, 2);
   assert.equal(incomplete.history[1].complete, false);
-  assert.equal(incomplete.avgCycle, null);
   assert.equal(incomplete.nextDate, null);
+  assert.equal(incomplete.window, null);
+});
+
+test('invalid starts, invalid ends and backwards periods never count toward predictions', () => {
+  const history = [
+    { start: '2026-02-29', end: '2026-03-04' },
+    { start: '2026-04-04', end: '2026-04-31' },
+    { start: '2026-05-04', end: '2026-05-03' },
+    { start: '2026-06-04', end: '2026-06-08' },
+    { start: '2026-06-27', end: '2026-07-01' },
+  ];
+  assert.equal(cycleView(history).completeCount, 2);
+  assert.equal(cycleView(history).ovulationDate, null);
+  history[2].end = '2026-05-08';
+  const completed = cycleView(history);
+  assert.equal(completed.completeCount, 3);
+  assert.equal(completed.nextDate, '2026-07-24');
+  assert.equal(completed.ovulationDate, '2026-07-10');
+  assert.deepEqual(completed.window, ['2026-07-05', '2026-07-11']);
 });
 
 test('symptom analysis uses recorded onset and period dates', () => {

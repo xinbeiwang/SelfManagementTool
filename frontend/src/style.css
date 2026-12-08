@@ -108,16 +108,22 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 .panel-description { color: var(--muted); font-size: calc(13px * var(--font-scale)); line-height: 1.6; margin: 9px 0; }
 .calendar-grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 4px; margin-top: 13px; }
 .weekday { text-align: center; font-size: calc(12px * var(--font-scale)); color: var(--muted); padding: 5px 0; }
-.calendar-day { border: 1px solid transparent; background: var(--subtle); border-radius: 7px; aspect-ratio: 1.55; color: var(--ink); font-size: calc(13px * var(--font-scale)); padding: 0; min-height: 29px; }
+.calendar-day { position: relative; border: 1px solid transparent; background: var(--subtle); border-radius: 7px; aspect-ratio: 1.55; color: var(--ink); font-size: calc(13px * var(--font-scale)); padding: 0; min-height: 29px; }
 .calendar-day.outside { color: var(--muted); background: var(--surface); }
 .calendar-day:hover { border-color: #b7a3d8; }
 .calendar-day[aria-pressed=true] { border-color: #8062bb; box-shadow: inset 0 0 0 1px #8062bb; }
 .calendar-today { font-weight: 800; }
 .period-day, .calendar-day.period-day { background: #f8dce8; color: #8c3859; }
 .ovulation-day, .calendar-day.ovulation-day { background: #e9dff8; color: #5e4892; }
+.predicted-period-day::before { content: ''; position: absolute; inset: 3px; border: 1px dashed #aa5175; border-radius: 4px; pointer-events: none; }
+.calendar-key .predicted-period-key { border: 1px dashed #aa5175; }
+.ovulation-peak { background: #6337a4; }
+.calendar-day .ovulation-peak, .calendar-day .ovulation-overlap { position: absolute; bottom: 3px; right: 4px; width: 6px; height: 6px; border-radius: 50%; }
+.calendar-day .ovulation-overlap { background: #e9dff8; border: 1px solid #8062bb; }
 .calendar-key { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 13px; font-size: calc(11px * var(--font-scale)); color: var(--muted); }
 .calendar-key span { display: flex; gap: 5px; align-items: center; }
 .calendar-key i { width: 9px; height: 9px; border-radius: 3px; }
+.calendar-key .ovulation-peak { width: 7px; height: 7px; border-radius: 50%; }
 .stage-panel { display: grid; align-content: start; gap: 13px; background: var(--subtle); }
 .stage-panel h2 { margin: 4px 0 6px; }
 .stage-panel p { color: var(--muted); font-size: calc(13px * var(--font-scale)); line-height: 1.6; }
@@ -252,7 +258,9 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 .privacy-list { margin: 0; padding-left: 1.25em; color: var(--muted); line-height: 1.65; }
 .privacy-list li + li { margin-top: 6px; }
 .cycle-insights > div { background: var(--subtle); border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
-.stage-panel p.prediction-date { color: var(--ink); font-size: calc(19px * var(--font-scale)); font-weight: 720; }
+.cycle-predictions { display: grid; gap: 7px; margin: 8px 0; font-size: calc(13px * var(--font-scale)); }
+.cycle-predictions dt { color: var(--muted); }
+.cycle-predictions dd { margin: 1px 0 0; font-weight: 700; }
 .photo-list { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 6px; }
 .photo-list > div { aspect-ratio: auto; min-height: 46px; background: var(--control); }
 .photo-list .editor-photo-preview { text-align: left; padding: 8px 65px 8px 8px; overflow-wrap: anywhere; color: var(--ink); }

@@ -26,6 +26,12 @@ export function dateKey(date = new Date()) {
 }
 
 export const parseDate = iso => new Date(`${iso}T12:00:00`);
+export function validDay(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value) || value.startsWith('0000')) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value;
+}
+
 export function shiftDate(iso, days) {
   const date = parseDate(iso);
   date.setDate(date.getDate() + days);
@@ -45,33 +51,44 @@ export const sectionFor = id => sections.find(section => section.id === id) ?? s
 const average = values => values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
 
 export function cycleView(cycles, today = dateKey()) {
-  const ordered = [...cycles].sort((a, b) => a.start.localeCompare(b.start));
-  const history = ordered.map((cycle, index) => {
-    const next = ordered[index + 1];
-    const complete = Boolean(cycle.end);
+  const ordered = [...cycles].sort((a, b) => (a.start ?? '').localeCompare(b.start ?? ''));
+  const history = ordered.map(cycle => {
+    const complete = validDay(cycle.start) && validDay(cycle.end) && cycle.end >= cycle.start;
     return {
       ...cycle, complete,
       periodLength: complete ? daysBetween(cycle.start, cycle.end) + 1 : null,
-      cycleLength: next ? daysBetween(cycle.start, next.start) : null,
+      cycleLength: null,
     };
   });
   const complete = history.filter(cycle => cycle.complete);
-  const lengths = history
-    .filter((cycle, index) => cycle.complete && history[index + 1]?.complete)
-    .map(cycle => cycle.cycleLength)
-    .filter(length => length > 0);
+  const lengths = [];
+  for (let index = 1; index < complete.length; index++) {
+    const previous = complete[index - 1];
+    const length = daysBetween(previous.start, complete[index].start);
+    if (length > 0) {
+      previous.cycleLength = length;
+      lengths.push(length);
+    }
+  }
   const avgCycle = average(lengths);
   const avgPeriod = average(complete.map(cycle => cycle.periodLength));
   const minCycle = lengths.length ? Math.min(...lengths) : null;
   const maxCycle = lengths.length ? Math.max(...lengths) : null;
   const latest = history.at(-1);
-  const length = complete.length >= 3 ? avgCycle : lengths.at(-1);
-  const nextDate = complete.length >= 2 && latest?.complete && length ? shiftDate(latest.start, length) : null;
-  const range = nextDate && maxCycle - minCycle >= 7
-    ? [shiftDate(latest.start, minCycle), shiftDate(latest.start, maxCycle)] : null;
-  const window = nextDate && length >= 20 ? [shiftDate(nextDate, -16), shiftDate(nextDate, -12)] : null;
-  return { history: history.reverse(), completeCount: complete.length, intervalCount: lengths.length, latest,
-    avgCycle, avgPeriod, minCycle, maxCycle, nextDate, range, window, pastEstimate: nextDate && nextDate < today };
+  const latestComplete = complete.at(-1);
+  const recent = complete.slice(-3);
+  const recentLengths = recent.slice(0, -1).map(cycle => cycle.cycleLength).filter(Boolean);
+  const predictionAverage = recent.length === 3 && recentLengths.length === 2 ? average(recentLengths) : null;
+  const nextDate = predictionAverage ? shiftDate(latestComplete.start, predictionAverage) : null;
+  const shortestRecent = Math.min(...recentLengths);
+  const longestRecent = Math.max(...recentLengths);
+  const range = nextDate && longestRecent - shortestRecent >= 7
+    ? [shiftDate(latestComplete.start, shortestRecent), shiftDate(latestComplete.start, longestRecent)] : null;
+  const ovulationDate = nextDate ? shiftDate(nextDate, -14) : null;
+  const window = ovulationDate ? [shiftDate(ovulationDate, -5), shiftDate(ovulationDate, 1)] : null;
+  return { history: history.reverse(), completeCount: complete.length, latest, latestComplete,
+    avgCycle, avgPeriod, minCycle, maxCycle, predictionAverage, nextDate, range, ovulationDate, window,
+    pastEstimate: nextDate && nextDate < today };
 }
 
 export function symptomTrends(observations, history) {

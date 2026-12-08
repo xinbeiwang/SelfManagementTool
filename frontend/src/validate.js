@@ -1,11 +1,7 @@
-import { sections, sides, symptoms } from './model.js';
+import { sections, sides, symptoms, validDay } from './model.js';
+export { validDay };
 
 const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value);
-export const validDay = value => {
-  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
-  const time = Date.parse(value);
-  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value && !value.startsWith('0000');
-};
 const timestamp = value => typeof value === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(value) && Number.isFinite(Date.parse(value));
 const string = (value, limit = 20000) => typeof value === 'string' && value.length <= limit;
 const numeric = (value, min, max, integer = true) => (typeof value === 'number' || typeof value === 'string' && /^\d+(\.\d+)?$/.test(value)) &&

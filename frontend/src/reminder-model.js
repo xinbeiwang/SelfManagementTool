@@ -64,7 +64,7 @@ export function reminderSnapshot(state, data, firstUsedAt, now = new Date()) {
   }
 
   if (view.nextDate) {
-    const anchor = view.latest.start;
+    const anchor = view.latestComplete.start;
     add('periodReminderEnabled', anchor, today >= shiftDate(view.nextDate, -2) && today <= view.nextDate,
       '根据过去记录，月经可能快到了。', '查看周期', '#/cycle', view.nextDate);
     if (view.window) add('ovulationReminderEnabled', anchor, today >= shiftDate(view.window[0], -1) && today <= view.window[1],

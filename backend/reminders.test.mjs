@@ -26,16 +26,22 @@ const fixture = initial => {
 test('forecast reminders require complete cycles and follow edits and deletion', async () => {
   const store = fixture({ enabled: { periodReminderEnabled: true, ovulationReminderEnabled: true } });
   const result = day => reminderApi(store, null, null, clock(day));
-  store.data.cycles = [{ start: '2026-10-13', end: '2026-10-16' }, { start: '2026-11-10', end: null }];
+  store.data.cycles = [{ start: '2026-09-15', end: '2026-09-19' },
+    { start: '2026-10-13', end: '2026-10-16' }, { start: '2026-11-10', end: null }];
+  assert.deepEqual((await result('2026-11-18')).due, []);
   assert.deepEqual((await result('2026-12-06')).due, []);
-  store.data.cycles[1].end = '2026-11-14';
-  assert.deepEqual((await result('2026-11-20')).due, []);
-  assert.equal((await result('2026-11-21')).due[0].setting, 'ovulationReminderEnabled');
+  store.data.cycles[2].end = '2026-11-14';
+  assert.deepEqual((await result('2026-11-17')).due, []);
+  const [ovulation] = (await result('2026-11-18')).due;
+  assert.equal(ovulation.setting, 'ovulationReminderEnabled');
+  assert.equal(ovulation.detailDate, '2026-11-19');
   assert.deepEqual((await result('2026-12-05')).due, []);
   assert.equal((await result('2026-12-06')).due[0].detailDate, '2026-12-08');
-  store.data.cycles[0].start = '2026-10-12';
-  assert.deepEqual((await result('2026-12-06')).due, []);
-  assert.equal((await result('2026-12-07')).due[0].detailDate, '2026-12-09');
+  store.data.cycles[2].start = '2026-11-11';
+  assert.deepEqual((await result('2026-11-18')).due, []);
+  assert.equal((await result('2026-11-20')).due[0].detailDate, '2026-11-21');
+  assert.deepEqual((await result('2026-12-07')).due, []);
+  assert.equal((await result('2026-12-08')).due[0].detailDate, '2026-12-10');
   store.data.cycles.pop();
   assert.deepEqual((await result('2026-12-07')).due, []);
 });

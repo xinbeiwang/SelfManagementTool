@@ -136,7 +136,18 @@ export function CycleEditor({ target, today, cycles, onClose, onSave }) {
   </Modal>;
 }
 
-function Calendar({ today, history, window, selected, onSelect }) {
+function cycleDayStatus(view, day) {
+  const recorded = view.history.some(item => validDay(item.start) && item.start <= day &&
+    day <= (item.complete ? item.end : item.start));
+  const inWindow = Boolean(view.window && view.window[0] <= day && day <= view.window[1]);
+  const ovulation = day === view.ovulationDate;
+  const nextPeriod = day === view.nextDate;
+  return { recorded, inWindow, ovulation, nextPeriod, labels: [
+    recorded && '已记录经期', nextPeriod && '预计下次经期', inWindow && '预计排卵窗口', ovulation && '预计排卵日',
+  ].filter(Boolean) };
+}
+
+function Calendar({ today, view, selected, onSelect }) {
   const formatDay = useDisplayDate();
   const { weekStart } = usePreferences();
   const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
@@ -146,6 +157,7 @@ function Calendar({ today, history, window, selected, onSelect }) {
   const monthEnd = dateKey(new Date(first.getFullYear(), first.getMonth() + 1, 0));
   const count = Math.ceil((daysBetween(start, monthEnd) + 1) / 7) * 7;
   const move = offset => setMonth(dateKey(new Date(first.getFullYear(), first.getMonth() + offset, 1)));
+  const selection = cycleDayStatus(view, selected);
   return <section className="panel calendar-panel">
     <div className="panel-heading"><h2>{formatDay(month, { year: 'numeric', month: 'long' })}</h2><div className="action-group">
       <button className="icon-btn bordered" aria-label="上个月" onClick={() => move(-1)}><ChevronLeft size={18}/></button>
@@ -155,17 +167,28 @@ function Calendar({ today, history, window, selected, onSelect }) {
       {[...weekdays.slice(weekStart), ...weekdays.slice(0, weekStart)].map(day => <span className="weekday" key={day}>{day}</span>)}
       {Array.from({ length: count }, (_, index) => {
         const day = shiftDate(start, index);
-        const recorded = history.some(item => item.start <= day && day <= (item.end || item.start));
-        const estimated = window && window[0] <= day && day <= window[1];
-        const description = recorded ? '已记录经期' : estimated ? '预计排卵窗口' : '';
-        return <button key={day} aria-label={[day, description].filter(Boolean).join(' ')} aria-pressed={day === selected}
+        const { recorded, inWindow, ovulation, nextPeriod, labels } = cycleDayStatus(view, day);
+        return <button key={day} aria-label={[day, ...labels].join(' ')} aria-pressed={day === selected}
           className={['calendar-day', !day.startsWith(month.slice(0, 7)) && 'outside', day === today && 'calendar-today',
-            recorded ? 'period-day' : estimated && 'ovulation-day'].filter(Boolean).join(' ')} onClick={() => onSelect(day)}>
+            recorded ? 'period-day' : inWindow && 'ovulation-day', nextPeriod && 'predicted-period-day'].filter(Boolean).join(' ')}
+          onClick={() => onSelect(day)}>
           {parseDate(day).getDate()}
+          {ovulation && <i className="ovulation-peak" aria-hidden="true"/>}
+          {recorded && inWindow && !ovulation && <i className="ovulation-overlap" aria-hidden="true"/>}
         </button>;
       })}
     </div>
-    <div className="calendar-key"><span><i className="period-day"/> 已记录经期</span>{window && <span><i className="ovulation-day"/> 预计排卵窗口</span>}</div>
+    <div className="calendar-key">
+      <span><i className="period-day"/> 已记录经期</span>
+      {view.nextDate && <>
+        <span><i className="predicted-period-key"/> 预计下次经期</span>
+        <span><i className="ovulation-day"/> 预计排卵窗口</span>
+        <span><i className="ovulation-peak"/> 预计排卵日</span>
+      </>}
+    </div>
+    {view.window && <p className="panel-description" role="status">{
+      [formatDay(selected), ...selection.labels, !selection.inWindow && '不在预计排卵窗口内'].filter(Boolean).join(' · ')
+    }</p>}
   </section>;
 }
 
@@ -175,30 +198,33 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
   const view = cycleView(data.cycles, today);
   const trends = symptomTrends(data.observations, view.history);
   const range = view.minCycle === null ? '—' : `${view.minCycle}–${view.maxCycle} 天`;
+  const fullDate = day => formatDay(day, { year: 'numeric', month: 'long', day: 'numeric' });
   return <>
     <header className="page-heading"><div><h1>周期</h1><p>查看经期、身体记录和变化趋势。</p></div>
       <button className="primary-btn" onClick={() => onCycle({ date: selected <= today ? selected : today })}><Plus size={19}/> 记录经期</button></header>
     <div className="cycle-layout">
-      <Calendar today={today} history={view.history} window={view.window} selected={selected} onSelect={setSelected}/>
+      <Calendar today={today} view={view} selected={selected} onSelect={setSelected}/>
       <section className="panel stage-panel">
         <span className="section-icon pink"><HeartPulse size={24}/></span>
-        <div><p className="small-label">根据过去记录预计</p><h2>预计月经日期</h2>
+        <div><h2>经期与排卵预测</h2>
           {view.nextDate ? <>
-            <p className="prediction-date">{formatDay(view.nextDate, { year: 'numeric', month: 'long', day: 'numeric' })}</p>
-            <p>基于过去{view.completeCount}个完整周期计算（{view.intervalCount} 个可用间隔）。</p>
-            {view.range && <p>预测范围 {formatDay(view.range[0])}至{formatDay(view.range[1])}</p>}
-            {view.window && <p>预计排卵窗口 {formatDay(view.window[0])}至{formatDay(view.window[1])}</p>}
+            <dl className="cycle-predictions">
+              <div><dt>预计下次经期</dt><dd>{fullDate(view.nextDate)}</dd></div>
+              {view.range && <div><dt>经期预测范围</dt><dd>{fullDate(view.range[0])} 至 {fullDate(view.range[1])}</dd></div>}
+              <div><dt>预计排卵日</dt><dd>{fullDate(view.ovulationDate)}</dd></div>
+              <div><dt>预计排卵窗口</dt><dd>{fullDate(view.window[0])} 至 {fullDate(view.window[1])}</dd></div>
+            </dl>
+            <p>根据最近 3 个完整周期的 2 个开始日期间隔估算，平均 {view.predictionAverage} 天。</p>
+            <p>仅为周期规律估算，不是医学诊断。</p>
             {view.pastEstimate && <p>预计日期已过，请核对近期记录。</p>}
-            <p>{view.intervalCount < 2 ? '目前数据仍然有限。' : '日期可能随新记录变化。'}</p>
           </> : <>
-            <p>目前数据仍然有限。</p>
-            {view.completeCount === 1 && <p>继续记录更多周期后，可以获得更可靠的预测。</p>}
-            {view.latest && !view.latest.complete && <p>补全最近一次记录后可重新计算。</p>}
+            <p>记录满 3 个完整周期后即可预测排卵期</p>
+            <p>预计下次经期也会在记录充足后显示。</p>
           </>}
         </div>
         <div className="cycle-metrics">
           <div><small>历史记录 / 完整周期</small><strong>{view.history.length} / {view.completeCount}</strong></div>
-          <div><small>最近一次月经</small><strong>{view.latest ? formatDay(view.latest.start) : '—'}</strong></div>
+          <div><small>最近一次月经</small><strong>{validDay(view.latest?.start) ? formatDay(view.latest.start) : '—'}</strong></div>
           <div><small>平均周期长度</small><strong>{view.avgCycle ? `${view.avgCycle} 天` : '—'}</strong></div>
           <div><small>平均经期长度</small><strong>{view.avgPeriod ? `${view.avgPeriod} 天` : '—'}</strong></div>
           <div><small>周期变化范围</small><strong>{range}</strong></div>
@@ -217,7 +243,7 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
       {!view.history.length && <p className="panel-description">还没有经期记录。</p>}
       {view.history.map(item => <article className="history-row" key={item.id}>
         <CalendarDays size={19}/>
-        <div><strong>{formatDay(item.start, { year: 'numeric', month: 'long', day: 'numeric' })}{item.end ? ` – ${formatDay(item.end)}` : ''}</strong>
+        <div><strong>{validDay(item.start) ? fullDate(item.start) : '开始日期无效'}{item.complete ? ` – ${formatDay(item.end)}` : ''}</strong>
           <p>{item.complete ? `经期 ${item.periodLength} 天` : '记录不完整 · 请补充结束日期'}{item.cycleLength ? ` · 周期 ${item.cycleLength} 天` : ''}</p>
           {item.notes && <p>{item.notes}</p>}</div>
         <div className="action-group"><button className="icon-btn" aria-label="编辑经期" onClick={() => onCycle({ item: data.cycles.find(cycle => cycle.id === item.id) })}><Pencil size={16}/></button>

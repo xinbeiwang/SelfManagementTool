@@ -30,9 +30,7 @@ export function validateData(data, { cloudImages = false } = {}) {
     Array.isArray(item.events) && item.events.every(validEvent);
 
   if (!data || !Array.isArray(data.entries) || !Array.isArray(data.cycles) || !Array.isArray(data.observations) ||
-    !data.entries.every(validEntry) || !data.cycles.every(validCycle) || !data.observations.every(validObservation) ||
-    !data.settings || !numeric(data.settings.cycleLength, 15, 365) || !numeric(data.settings.periodLength, 1, 30) ||
-    !has(sides, data.settings.side)) return false;
+    !data.entries.every(validEntry) || !data.cycles.every(validCycle) || !data.observations.every(validObservation)) return false;
 
   const cycles = [...data.cycles].sort((a, b) => a.start.localeCompare(b.start));
   return distinct(data.entries.map(item => item.id)) && distinct(data.entries.flatMap(item => item.images.map(photo => photo.id))) &&

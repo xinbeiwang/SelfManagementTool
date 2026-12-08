@@ -1,24 +1,74 @@
 import React, { useRef, useState } from 'react';
-import { Download, HardDrive, LogOut, Trash2, Upload } from 'lucide-react';
-import { formatDay, initialData, sides } from './model.js';
-import { fetchWithSession } from './session.js';
+import { ArrowDown, ArrowUp, Bell, Download, Eye, HardDrive, LockKeyhole, NotebookPen, Shield, Trash2, Upload } from 'lucide-react';
+import { cycleView, initialData, journalData, sectionFor, sides, symptoms } from './model.js';
+import { reminders, useDisplayDate, usePreferences } from './preferences.jsx';
+import { fetchWithSession, updateSessionPersistence } from './session.js';
 import { validateData } from './validate.js';
 
 function imageData(blob) {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onload = () => resolve(reader.result);
-    reader.onerror = () => reject(reader.error);
+    reader.onerror = () => reject(new Error('导出失败，无法读取原图。'));
     reader.readAsDataURL(blob);
   });
 }
 
+function download(content, name, type) {
+  const url = URL.createObjectURL(new Blob([content], { type }));
+  Object.assign(document.createElement('a'), { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function csvExport(data) {
+  const rows = [['类型', '日期', '分类或症状', '内容或备注', '经期结束', '经期天数', '周期天数', '图片', '侧别', '强度', '持续小时', '睡眠质量', '情绪', '能量']];
+  for (const entry of data.entries) rows.push([
+    '日记', entry.date, sectionFor(entry.section).label, entry.content, '', '', '', entry.images.map(photo => photo.name).join('、'),
+  ]);
+  for (const cycle of cycleView(data.cycles).history) rows.push([
+    '经期', cycle.start, cycle.complete ? '' : '记录不完整', cycle.notes, cycle.end, cycle.periodLength, cycle.cycleLength,
+  ]);
+  for (const item of data.observations) {
+    rows.push(['身体记录', item.date, '', item.note, '', '', '', '', '', '', '', item.sleep, item.mood, item.energy]);
+    for (const event of item.events) rows.push([
+      '症状', item.date, symptoms[event.type], event.note, '', '', '', '', sides[event.side], event.intensity, event.hours,
+    ]);
+  }
+  const cell = value => {
+    const text = String(value ?? '');
+    const safe = /^[\s]*[=+@-]|^[\t\r\n]/.test(text) ? "'" + text : text;
+    return '"' + safe.replaceAll('"', '""') + '"';
+  };
+  return '\uFEFF' + rows.map(row => Array.from({ length: rows[0].length }, (_, index) => cell(row[index])).join(',')).join('\r\n');
+}
+
+function confirmRemoval(label) {
+  return window.confirm(`确定${label}吗？此操作不可恢复。`) &&
+    window.confirm(`最后确认：${label}。已删除的数据不可恢复，仍要继续吗？`);
+}
+
+function SettingsPanel({ icon: Icon, title, children }) {
+  return <section className="panel settings-panel" aria-label={title}>
+    <div className="panel-heading"><h2><Icon size={20}/> {title}</h2></div>
+    {children}
+  </section>;
+}
+
+function Toggle({ label, checked, onChange, disabled }) {
+  return <label className="settings-toggle"><input type="checkbox" checked={checked} disabled={disabled}
+    onChange={event => onChange(event.target.checked)}/><span>{label}</span></label>;
+}
+
 export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
-  const [values, setValues] = useState(data.settings);
+  const preferences = usePreferences();
+  const { update } = preferences;
+  const formatDay = useDisplayDate();
   const [activity, setActivity] = useState('');
   const [error, setError] = useState('');
   const file = useRef(null);
   const photos = data.entries.flatMap(entry => entry.images.map(photo => ({ entry, photo })));
+  const disabled = busy || !!activity;
+
   async function run(label, action) {
     if (activity || busy) return;
     setActivity(label);
@@ -27,8 +77,9 @@ export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
     catch (issue) { setError(issue.message); }
     finally { setActivity(''); }
   }
-  async function exportData() {
-    await run('正在导出…', async () => {
+
+  function exportJson() {
+    void run('正在导出…', async () => {
       const entries = await Promise.all(data.entries.map(async entry => ({
         ...entry,
         images: await Promise.all(entry.images.map(async photo => {
@@ -38,72 +89,143 @@ export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
           return { ...photo, src: await imageData(await response.blob()) };
         })),
       })));
-      const url = URL.createObjectURL(new Blob([JSON.stringify({ version: 1, data: { ...data, entries } })],
-        { type: 'application/json' }));
-      const anchor = Object.assign(document.createElement('a'), { href: url, download: 'diarily.json' });
-      anchor.click();
-      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      download(JSON.stringify({ version: 1, data: journalData({ ...data, entries }) }), 'diarily.json', 'application/json');
+      update({ lastBackup: new Date().toISOString() });
     });
   }
-  async function importData(event) {
+
+  function importData(event) {
     const selected = event.target.files?.[0];
     event.target.value = '';
     if (!selected) return;
-    await run('正在导入…', async () => {
+    void run('正在导入…', async () => {
       let backup;
       try { backup = JSON.parse(await selected.text()); } catch { throw new Error('无法读取这个备份文件。'); }
       if (backup?.version !== 1 || !validateData(backup.data)) throw new Error('备份格式无效或版本不受支持。');
-      if (!window.confirm('导入将替换当前日记、图片、周期记录和设置。确定导入吗？')) return;
-      await onChange(() => backup.data);
-      setValues(backup.data.settings);
+      if (!confirmRemoval('用备份替换当前日记、图片、周期与身体记录')) return;
+      await onChange(() => journalData(backup.data));
     });
   }
-  const disabled = busy || !!activity;
+
+  function moveModule(index, offset) {
+    const order = [...preferences.moduleOrder];
+    const target = index + offset;
+    [order[index], order[target]] = [order[target], order[index]];
+    update({ moduleOrder: order });
+  }
+
   return <>
-    <header className="page-heading"><div><h1>设置</h1><p>管理周期偏好与个人数据。</p></div>
-      {onLock && <button className="soft-btn" disabled={disabled} onClick={() => run('正在锁定…', onLock)}><LogOut size={17}/> 锁定应用</button>}
-    </header>
-    <section className="panel">
-      <div className="panel-heading"><h2>周期偏好</h2></div>
-      <form className="editor" onSubmit={event => {
-        event.preventDefault();
-        run('正在保存…', () => onChange(old => ({ ...old, settings: {
-          cycleLength: Number(values.cycleLength), periodLength: Number(values.periodLength), side: values.side,
-        } })));
-      }}>
-        <div className="field-grid">
-          <label className="form-field">平均周期长度（天）<input type="number" min="15" max="365" required value={values.cycleLength} onChange={event => setValues({ ...values, cycleLength: event.target.value })}/></label>
-          <label className="form-field">平均经期长度（天）<input type="number" min="1" max="30" required value={values.periodLength} onChange={event => setValues({ ...values, periodLength: event.target.value })}/></label>
-          <label className="form-field">常见排卵痛侧别<select value={values.side} onChange={event => setValues({ ...values, side: event.target.value })}>
-            {Object.entries(sides).map(([id, name]) => <option value={id} key={id}>{name}</option>)}
-          </select></label>
-        </div>
-        <div><button className="primary-btn" disabled={disabled}>保存设置</button></div>
-      </form>
-    </section>
-    <section className="panel padded-top">
-      <div className="panel-heading"><h2><HardDrive size={20}/> 数据管理</h2></div>
-      <p className="panel-description">{mode === 'cloud' ? '数据保存到 Supabase。' : '数据保存在此浏览器。更换设备前可以导出备份。'}</p>
-      <div className="action-group wrap">
-        <button className="soft-btn" onClick={exportData} disabled={disabled}><Download size={17}/> 导出数据</button>
-        <button className="soft-btn" onClick={() => file.current.click()} disabled={disabled}><Upload size={17}/> 导入数据</button>
-        <button className="soft-btn danger" disabled={disabled} onClick={() => {
-          if (window.confirm('确定删除全部日记、图片、周期与身体记录，并重置设置吗？此操作无法撤销。')) {
-            run('正在删除…', async () => { await onChange(() => initialData); setValues(initialData.settings); });
-          }
-        }}><Trash2 size={17}/> 删除全部数据</button>
-      </div>
-      <input hidden ref={file} type="file" accept=".json,application/json" onChange={importData}/>
+    <header className="page-heading"><div><h1>设置</h1><p>管理应用和个人数据。</p></div></header>
+    {(activity || error) && <div className="settings-feedback">
       {activity && <p className="panel-description" role="status">{activity}</p>}
       {error && <p className="error-text" role="alert">{error}</p>}
-    </section>
-    <section className="panel padded-top">
-      <div className="panel-heading"><h2>图片管理</h2><span className="small-label">{photos.length} 张</span></div>
-      {!photos.length && <p className="panel-description">上传到日记的图片会显示在这里。</p>}
-      <div className="media-grid">{photos.map(({ entry, photo }) => <article key={photo.id}>
-        <button className="photo-thumb" onClick={() => onPhoto(photo)}><img src={photo.src} alt={photo.name} loading="lazy"/></button>
-        <a className="text-btn" href={`#/day/${entry.date}`}>{formatDay(entry.date)}</a>
-      </article>)}</div>
-    </section>
+    </div>}
+    <SettingsPanel icon={LockKeyhole} title="应用安全">
+      <div className="action-group wrap">
+        {onLock && <button className="soft-btn" disabled={disabled} onClick={() => run('正在锁定…', onLock)}>立即锁定</button>}
+        <a className="soft-btn" href="https://app.netlify.com/projects/diarily/configuration/env" target="_blank" rel="noreferrer">修改 PIN</a>
+      </div>
+      <p className="panel-description">在 Netlify 修改 PIN 并重新部署。修改后现有会话会失效。</p>
+      <label className="form-field">自动锁定时间
+        <select aria-label="自动锁定时间" value={preferences.idleMinutes} onChange={event => update({ idleMinutes: Number(event.target.value) })}>
+          <option value="0">关闭</option>{[1, 5, 15, 30].map(minutes => <option key={minutes} value={minutes}>{minutes} 分钟未操作</option>)}
+        </select>
+      </label>
+      <Toggle label="从后台切回时自动锁定" checked={preferences.lockOnReturn} onChange={lockOnReturn => update({ lockOnReturn })}/>
+      <Toggle label="允许浏览器记住解锁状态" checked={preferences.rememberUnlock} disabled={disabled} onChange={rememberUnlock =>
+        run('正在更新解锁设置…', async () => { await updateSessionPersistence(rememberUnlock); update({ rememberUnlock }); })}/>
+      <p className="panel-description">关闭记住解锁后，解锁状态仅存于当前浏览器会话。</p>
+    </SettingsPanel>
+
+    <SettingsPanel icon={HardDrive} title="数据管理">
+      <p className="panel-description">导出全部数据（含原图）请选择 JSON。CSV 适合表格查看，包含图片名称。</p>
+      <div className="action-group wrap">
+        <button className="soft-btn" onClick={exportJson} disabled={disabled}><Download size={17}/> 导出为 JSON</button>
+        <button className="soft-btn" onClick={() => download(csvExport(data), 'diarily.csv', 'text/csv;charset=utf-8')} disabled={disabled}><Download size={17}/> 导出为 CSV</button>
+        <button className="soft-btn" onClick={() => file.current.click()} disabled={disabled}><Upload size={17}/> 导入备份</button>
+      </div>
+      <p className="panel-description">最近一次导出备份：{preferences.lastBackup ? new Date(preferences.lastBackup).toLocaleString('zh-CN') : '尚未导出'}</p>
+      <div className="action-group wrap">
+        <button className="soft-btn danger" disabled={disabled || !photos.length} onClick={() => {
+          if (confirmRemoval('删除所有图片')) run('正在删除图片…', () => onChange(old => ({
+            ...old, entries: old.entries.filter(entry => entry.content.trim()).map(entry => ({ ...entry, images: [] })),
+          })));
+        }}><Trash2 size={17}/> 删除所有图片</button>
+        <button className="soft-btn danger" disabled={disabled} onClick={() => {
+          if (confirmRemoval('清空全部日记、图片、周期与身体记录')) run('正在清空…', () => onChange(() => initialData));
+        }}><Trash2 size={17}/> 清空全部数据</button>
+      </div>
+      <input hidden ref={file} type="file" accept=".json,application/json" onChange={importData}/>
+      {photos.length > 0 && <details className="settings-details">
+        <summary>查看图片（{photos.length} 张）</summary>
+        <div className={preferences.thumbnails ? 'media-grid' : 'editor-photos photo-list'}>{photos.map(({ entry, photo }) => <article key={photo.id}>
+          <button className={preferences.thumbnails ? 'photo-thumb' : 'text-btn'} onClick={() => onPhoto(photo)}>
+            {preferences.thumbnails ? <img src={photo.src} alt={photo.name} loading="lazy"/> : photo.name}
+          </button>
+          <a className="text-btn" href={`#/day/${entry.date}`}>{formatDay(entry.date)}</a>
+        </article>)}</div>
+      </details>}
+    </SettingsPanel>
+
+    <SettingsPanel icon={NotebookPen} title="日记设置">
+      <ul className="settings-modules">{preferences.moduleOrder.map((id, index) => {
+        const { label } = sectionFor(id);
+        return <li key={id}>
+          <Toggle label={label} checked={!preferences.hiddenModules.includes(id)} onChange={shown =>
+            update({ hiddenModules: shown ? preferences.hiddenModules.filter(value => value !== id) : [...preferences.hiddenModules, id] })}/>
+          <div className="action-group">
+            <button type="button" className="icon-btn bordered" aria-label={`上移${label}`} disabled={index === 0} onClick={() => moveModule(index, -1)}><ArrowUp size={16}/></button>
+            <button type="button" className="icon-btn bordered" aria-label={`下移${label}`} disabled={index === preferences.moduleOrder.length - 1} onClick={() => moveModule(index, 1)}><ArrowDown size={16}/></button>
+          </div>
+        </li>;
+      })}</ul>
+      <Toggle label="启用随手记录" checked={preferences.quickNote} onChange={quickNote => update({ quickNote })}/>
+      <Toggle label="显示图片缩略图" checked={preferences.thumbnails} onChange={thumbnails => update({ thumbnails })}/>
+      <label className="form-field">默认打开
+        <select aria-label="默认打开" value={preferences.startPage} onChange={event => update({ startPage: event.target.value })}>
+          <option value="today">今日</option><option value="calendar">日历</option>
+        </select>
+      </label>
+    </SettingsPanel>
+
+    <SettingsPanel icon={Bell} title="提醒设置">
+      <p className="panel-description">可先保存提醒偏好。当前版本尚未发送通知。</p>
+      {reminders.map(([id, label]) => <Toggle key={id} label={label} checked={Boolean(preferences.reminders[id])}
+        onChange={enabled => update({ reminders: { ...preferences.reminders, [id]: enabled } })}/>)}
+    </SettingsPanel>
+
+    <SettingsPanel icon={Eye} title="显示设置">
+      <div className="field-grid">
+        <label className="form-field">主题
+          <select aria-label="主题" value={preferences.theme} onChange={event => update({ theme: event.target.value })}>
+            <option value="light">浅色</option><option value="dark">深色</option><option value="system">跟随系统</option>
+          </select>
+        </label>
+        <label className="form-field">字体大小
+          <select aria-label="字体大小" value={preferences.fontSize} onChange={event => update({ fontSize: event.target.value })}>
+            <option value="small">较小</option><option value="normal">标准</option><option value="large">较大</option>
+          </select>
+        </label>
+        <label className="form-field">日历周起始日
+          <select aria-label="日历周起始日" value={preferences.weekStart} onChange={event => update({ weekStart: Number(event.target.value) })}>
+            <option value="1">周一</option><option value="0">周日</option><option value="6">周六</option>
+          </select>
+        </label>
+        <label className="form-field">日期格式
+          <select aria-label="日期格式" value={preferences.dateFormat} onChange={event => update({ dateFormat: event.target.value })}>
+            <option value="localized">2026年12月8日</option><option value="iso">2026-12-08</option>
+          </select>
+        </label>
+      </div>
+    </SettingsPanel>
+
+    <SettingsPanel icon={Shield} title="隐私说明">
+      <ul className="privacy-list">
+        <li>{mode === 'cloud' ? '日记、经期和身体记录保存在 Supabase 数据库。原图保存在 Supabase 私有图片存储桶。' : '日记、经期、身体记录和图片保存在当前浏览器。'}</li>
+        <li>Diarily 是单用户应用，使用 PIN 解锁。日记、显示和提醒偏好保存在此浏览器。</li>
+        <li>JSON 备份包含原图，可以导入恢复。删除操作不可恢复，请妥善保管备份。</li>
+        <li>周期预测仅供个人记录参考，不用于避孕、医疗诊断或治疗。</li>
+      </ul>
+    </SettingsPanel>
   </>;
 }

@@ -36,13 +36,11 @@ function fromRows(rows) {
           hours: event.duration_hours, note: event.note,
         })),
       })),
-      settings: { cycleLength: rows.settings.average_cycle_length, periodLength: rows.settings.average_period_length,
-        side: rows.settings.usual_ovulation_side },
     },
   };
 }
 
-function toRows(data, images) {
+function toRows(data, images, legacySettings) {
   return {
     entries: data.entries.map(item => ({
       id: item.id, entry_date: item.date, section_type: item.section, content: item.content,
@@ -62,8 +60,7 @@ function toRows(data, images) {
       id: event.id, body_observation_id: item.id, symptom_type: event.type, side: event.side,
       intensity: integer(event.intensity), duration_hours: integer(event.hours), note: event.note ?? '', position,
     }))),
-    settings: { average_cycle_length: Number(data.settings.cycleLength), average_period_length: Number(data.settings.periodLength),
-      usual_ovulation_side: data.settings.side },
+    settings: legacySettings,
   };
 }
 
@@ -196,7 +193,7 @@ export function createSupabase(url, key) {
       }
       let rows;
       try {
-        rows = await rpc('journal_write', { payload: toRows(data, images), expected_revision: revision });
+        rows = await rpc('journal_write', { payload: toRows(data, images, current.settings), expected_revision: revision });
       } catch (issue) {
         // A transport failure can occur after PostgreSQL commits. Keep uploaded objects in that case.
         if (issue instanceof UpstreamError && ['40001', '23505', '23514', '23503', '22001'].includes(issue.code)) {

@@ -1,7 +1,8 @@
 import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, BookOpen, Camera, ChevronDown, Coffee, Feather, Heart, ImagePlus, Images, MoonStar, Pencil, Plus, Sparkles, Trash2, X } from 'lucide-react';
-import { formatDay, newId, sectionFor, sections } from './model.js';
+import { newId, sectionFor } from './model.js';
 import { readPhoto } from './persistence.js';
+import { useDisplayDate, usePreferences } from './preferences.jsx';
 
 export const sectionIcons = {
   sleep: MoonStar, food: Coffee, reading: BookOpen, gratitude: Heart, life: Feather,
@@ -50,6 +51,7 @@ function JournalCard({ title, icon, count, compact, className = '', children }) 
 }
 
 export function JournalPhotos({ entries, onAdd, onChange, onPhoto, busy, compact }) {
+  const { thumbnails } = usePreferences();
   const [reading, setReading] = useState(false);
   const [status, setStatus] = useState(null);
   const fileInput = useRef(null);
@@ -92,10 +94,11 @@ export function JournalPhotos({ entries, onAdd, onChange, onPhoto, busy, compact
   return <JournalCard title="图片" compact={compact} className="journal-photos"
     icon={<span className="section-icon blue"><Images size={21} strokeWidth={1.75}/></span>}
     count={images.length > 0 ? `${images.length} 张` : undefined}>
-    {images.length > 0 && <div className="editor-photos">
+    {images.length > 0 && <div className={thumbnails ? 'editor-photos' : 'editor-photos photo-list'}>
       {images.map(item => <div key={item.photo.id}>
         <button type="button" className="editor-photo-preview" aria-label={`预览 ${item.photo.name}`}
-          onClick={() => onPhoto(item.photo)}><img src={item.photo.src} alt={item.photo.name} loading="lazy"/></button>
+          onClick={() => onPhoto(item.photo)}>{thumbnails ? <img src={item.photo.src} alt={item.photo.name} loading="lazy"/>
+          : <span>{item.photo.name}</span>}</button>
         <div className="photo-actions">
           <button type="button" className="icon-btn" aria-label={`替换图片 ${item.photo.name}`} disabled={disabled} onClick={() => {
             replacing.current = item;
@@ -200,8 +203,13 @@ function JournalSection({ section, entries, busy, onSave, onRemove, compact, qui
 }
 
 export function JournalSections({ entries, onSave, onRemove, busy, compact, quickRequest, children, bodyOnly = false }) {
+  const { moduleOrder, hiddenModules, quickNote } = usePreferences();
+  const modules = bodyOnly ? [sectionFor('body')] : [
+    ...moduleOrder.filter(id => !hiddenModules.includes(id)).map(sectionFor),
+    ...(quickNote ? [sectionFor('quick_note')] : []),
+  ];
   return <div className={bodyOnly ? 'body-journal' : 'sections-grid'}>
-    {sections.filter(section => (section.id === 'body') === bodyOnly).map(section =>
+    {modules.map(section =>
       <JournalSection key={section.id} section={section} entries={entries.filter(entry => entry.section === section.id)}
         onSave={onSave} onRemove={onRemove} busy={busy} compact={compact}
         quickRequest={section.id === 'quick_note' ? quickRequest : undefined}/>)}
@@ -210,6 +218,7 @@ export function JournalSections({ entries, onSave, onRemove, busy, compact, quic
 }
 
 export function Today({ today, entries, onAdd, compact, children }) {
+  const formatDay = useDisplayDate();
   return <>
     <header className="page-heading today-heading">
       <div><div className="date-line">{formatDay(today, { year: 'numeric', month: 'long', day: 'numeric' })}<span></span>{formatDay(today, { weekday: 'long' })}</div>
@@ -219,7 +228,7 @@ export function Today({ today, entries, onAdd, compact, children }) {
     {!compact && <section className="hero">
       <div className="hero-art" aria-hidden="true"></div>
       <div className="hero-copy"><h2>给今天留一笔</h2><p>想到什么，就记下什么。</p>
-        <button className="primary-btn hero-btn" onClick={() => onAdd()}><Plus size={20}/> 随手记录</button>
+        {onAdd && <button className="primary-btn hero-btn" onClick={onAdd}><Plus size={20}/> 随手记录</button>}
       </div>
     </section>}
     {children}
@@ -227,11 +236,12 @@ export function Today({ today, entries, onAdd, compact, children }) {
 }
 
 export function Detail({ day, onAdd, compact, empty, children }) {
+  const formatDay = useDisplayDate();
   return <>
     <a className="text-btn back-link" href={`#/calendar/${day.slice(0, 7)}`}><ArrowLeft size={17}/> 返回日历</a>
     <header className="page-heading">
       <div><div className="date-line">{formatDay(day, { weekday: 'long' })}</div><h1>{formatDay(day, { year: 'numeric', month: 'long', day: 'numeric' })}</h1></div>
-      {!compact && <button className="primary-btn" onClick={() => onAdd()}><Plus size={19}/> 随手记录</button>}
+      {!compact && onAdd && <button className="primary-btn" onClick={onAdd}><Plus size={19}/> 随手记录</button>}
     </header>
     {empty && <p className="empty-panel day-empty">这一天还没有记录，开始写下第一条内容吧。</p>}
     {children}

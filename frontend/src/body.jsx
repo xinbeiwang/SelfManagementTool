@@ -1,7 +1,9 @@
 import React, { useState } from 'react';
 import { Activity, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, HeartPulse, Pencil, Plus, Trash2 } from 'lucide-react';
-import { cycleView, dateKey, daysBetween, formatDay, newId, parseDate, shiftDate, sides, symptoms } from './model.js';
+import { cycleView, dateKey, daysBetween, newId, parseDate, shiftDate, sides, symptoms, symptomTrends } from './model.js';
 import { Modal } from './journal.jsx';
+import { useDisplayDate, usePreferences } from './preferences.jsx';
+import { validDay } from './validate.js';
 
 const blankEvent = () => ({ id: newId(), type: '', side: 'unknown', intensity: '', hours: '', note: '' });
 
@@ -25,6 +27,7 @@ function useForm(onSave, onClose) {
 }
 
 export function ObservationEditor({ target, onClose, onSave }) {
+  const formatDay = useDisplayDate();
   const [observation, setObservation] = useState(() => target.item ??
     { id: newId(), date: target.date, note: '', mood: '', energy: '', sleep: '', events: [] });
   const [dirty, setDirty] = useState(false);
@@ -67,6 +70,7 @@ export function ObservationEditor({ target, onClose, onSave }) {
 }
 
 function Observation({ item, onEdit, onDelete }) {
+  const formatDay = useDisplayDate();
   return <article className="entry observation">
     <div className="entry-meta"><time dateTime={item.date}>{formatDay(item.date)}</time><div className="action-group">
       <button className="icon-btn" aria-label="编辑身体记录" onClick={() => onEdit(item)}><Pencil size={15}/></button>
@@ -82,6 +86,7 @@ function Observation({ item, onEdit, onDelete }) {
 }
 
 export function BodyPanel({ detail, items, cycle, onCycle, onAdd, onEdit, onDelete, children }) {
+  const formatDay = useDisplayDate();
   return <details className="body-panel section-card">
     <summary><span className="section-icon pink"><HeartPulse size={21} strokeWidth={1.75}/></span>
       <div className="section-label"><h3>身体与周期{detail ? '记录' : ''}</h3><p>记录身体感受，了解周期变化</p></div>
@@ -99,7 +104,7 @@ export function BodyPanel({ detail, items, cycle, onCycle, onAdd, onEdit, onDele
 }
 
 export function CycleEditor({ target, today, cycles, onClose, onSave }) {
-  const [cycle, setCycle] = useState(() => target.item ?? { id: newId(), start: target.date ?? today, end: '', cycleLength: '', notes: '' });
+  const [cycle, setCycle] = useState(() => target.item ?? { id: newId(), start: target.date ?? today, end: '', notes: '' });
   const [dirty, setDirty] = useState(false);
   const [validation, setValidation] = useState('');
   const { busy, error, save } = useForm(onSave, onClose);
@@ -107,8 +112,12 @@ export function CycleEditor({ target, today, cycles, onClose, onSave }) {
   return <Modal title={target.item ? '编辑经期' : '记录经期'} onClose={() => {
     if (!busy && (!dirty || window.confirm('有内容尚未保存。确定关闭吗？'))) onClose();
   }}>
-    <form className="editor" onSubmit={event => {
+    <form className="editor" noValidate onSubmit={event => {
       event.preventDefault();
+      if (!validDay(cycle.start)) return setValidation('请填写月经开始日期。');
+      if (!validDay(cycle.end)) return setValidation('请填写月经结束日期。');
+      if (cycle.end < cycle.start) return setValidation('结束日期不能早于开始日期。');
+      if (cycle.end > today) return setValidation('结束日期不能晚于今天。');
       if (cycles.some(item => item.id !== cycle.id && item.start === cycle.start)) return setValidation('这个开始日期已存在，请编辑已有记录。');
       const overlapping = cycles.some(item => item.id !== cycle.id && cycle.start <= (item.end || item.start) && item.start <= (cycle.end || cycle.start));
       if (overlapping) return setValidation('日期与已记录的经期重叠。');
@@ -116,19 +125,24 @@ export function CycleEditor({ target, today, cycles, onClose, onSave }) {
     }}>
       <div className="field-grid">
         <label className="form-field">开始日期<input type="date" required max={today} value={cycle.start} onChange={e => change('start', e.target.value)}/></label>
-        <label className="form-field">结束日期 <span>可选</span><input type="date" min={cycle.start} max={today} value={cycle.end ?? ''} onChange={e => change('end', e.target.value)}/></label>
-        <label className="form-field">周期长度（天）<input type="number" min="1" max="365" placeholder="按开始日期计算" value={cycle.cycleLength ?? ''} onChange={e => change('cycleLength', e.target.value)}/></label>
+        <label className="form-field">结束日期<input type="date" required min={cycle.start} max={today} value={cycle.end ?? ''} onChange={e => change('end', e.target.value)}/></label>
       </div>
-      <label className="form-field">备注<textarea rows={3} value={cycle.notes ?? ''} maxLength={20000} onChange={e => change('notes', e.target.value)}/></label>
+      <p className="panel-description">周期长度：系统将在下一次月经记录后自动计算</p>
+      {validDay(cycle.start) && validDay(cycle.end) && cycle.start <= cycle.end && cycle.end <= today &&
+        <p className="form-date">经期长度 {daysBetween(cycle.start, cycle.end) + 1} 天</p>}
+      <label className="form-field">备注 <span>可选</span><textarea rows={3} value={cycle.notes ?? ''} maxLength={20000} onChange={e => change('notes', e.target.value)}/></label>
       <FormActions busy={busy} error={validation || error}>保存经期</FormActions>
     </form>
   </Modal>;
 }
 
 function Calendar({ today, history, window, selected, onSelect }) {
+  const formatDay = useDisplayDate();
+  const { weekStart } = usePreferences();
+  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
   const [month, setMonth] = useState(() => today.slice(0, 7) + '-01');
   const first = parseDate(month);
-  const start = shiftDate(month, -((first.getDay() + 6) % 7));
+  const start = shiftDate(month, -((first.getDay() - weekStart + 7) % 7));
   const monthEnd = dateKey(new Date(first.getFullYear(), first.getMonth() + 1, 0));
   const count = Math.ceil((daysBetween(start, monthEnd) + 1) / 7) * 7;
   const move = offset => setMonth(dateKey(new Date(first.getFullYear(), first.getMonth() + offset, 1)));
@@ -138,7 +152,7 @@ function Calendar({ today, history, window, selected, onSelect }) {
       <button className="icon-btn bordered" aria-label="下个月" onClick={() => move(1)}><ChevronRight size={18}/></button>
     </div></div>
     <div className="calendar-grid">
-      {['一', '二', '三', '四', '五', '六', '日'].map(day => <span className="weekday" key={day}>{day}</span>)}
+      {[...weekdays.slice(weekStart), ...weekdays.slice(0, weekStart)].map(day => <span className="weekday" key={day}>{day}</span>)}
       {Array.from({ length: count }, (_, index) => {
         const day = shiftDate(start, index);
         const recorded = history.some(item => item.start <= day && day <= (item.end || item.start));
@@ -151,13 +165,16 @@ function Calendar({ today, history, window, selected, onSelect }) {
         </button>;
       })}
     </div>
-    <div className="calendar-key"><span><i className="period-day"/> 已记录经期</span><span><i className="ovulation-day"/> 预计排卵窗口</span></div>
+    <div className="calendar-key"><span><i className="period-day"/> 已记录经期</span>{window && <span><i className="ovulation-day"/> 预计排卵窗口</span>}</div>
   </section>;
 }
 
 export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, deleteObservation }) {
+  const formatDay = useDisplayDate();
   const [selected, setSelected] = useState(today);
-  const view = cycleView(data.cycles, data.settings, today);
+  const view = cycleView(data.cycles, today);
+  const trends = symptomTrends(data.observations, view.history);
+  const range = view.minCycle === null ? '—' : `${view.minCycle}–${view.maxCycle} 天`;
   return <>
     <header className="page-heading"><div><h1>周期</h1><p>查看经期、身体记录和变化趋势。</p></div>
       <button className="primary-btn" onClick={() => onCycle({ date: selected <= today ? selected : today })}><Plus size={19}/> 记录经期</button></header>
@@ -165,12 +182,27 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
       <Calendar today={today} history={view.history} window={view.window} selected={selected} onSelect={setSelected}/>
       <section className="panel stage-panel">
         <span className="section-icon pink"><HeartPulse size={24}/></span>
-        <div><p className="small-label">当前周期阶段</p><h2>{view.phase}</h2>
-          <p>{view.current ? `本周期第 ${view.day} 天` : '记录月经开始日期后查看周期阶段。'}</p>
-          {view.window && <p>预计排卵窗口 {formatDay(view.window[0])}至{formatDay(view.window[1])}</p>}
+        <div><p className="small-label">根据过去记录预计</p><h2>预计月经日期</h2>
+          {view.nextDate ? <>
+            <p className="prediction-date">{formatDay(view.nextDate, { year: 'numeric', month: 'long', day: 'numeric' })}</p>
+            <p>基于过去{view.completeCount}个完整周期计算（{view.intervalCount} 个可用间隔）。</p>
+            {view.range && <p>预测范围 {formatDay(view.range[0])}至{formatDay(view.range[1])}</p>}
+            {view.window && <p>预计排卵窗口 {formatDay(view.window[0])}至{formatDay(view.window[1])}</p>}
+            {view.pastEstimate && <p>预计日期已过，请核对近期记录。</p>}
+            <p>{view.intervalCount < 2 ? '目前数据仍然有限。' : '日期可能随新记录变化。'}</p>
+          </> : <>
+            <p>目前数据仍然有限。</p>
+            {view.completeCount === 1 && <p>继续记录更多周期后，可以获得更可靠的预测。</p>}
+            {view.latest && !view.latest.complete && <p>补全最近一次记录后可重新计算。</p>}
+          </>}
         </div>
-        <div className="cycle-metrics"><div><small>平均周期</small><strong>{view.avgCycle ? `${view.avgCycle} 天` : '—'}</strong></div>
-          <div><small>平均经期</small><strong>{view.avgPeriod ? `${view.avgPeriod} 天` : '—'}</strong></div></div>
+        <div className="cycle-metrics">
+          <div><small>历史记录 / 完整周期</small><strong>{view.history.length} / {view.completeCount}</strong></div>
+          <div><small>最近一次月经</small><strong>{view.latest ? formatDay(view.latest.start) : '—'}</strong></div>
+          <div><small>平均周期长度</small><strong>{view.avgCycle ? `${view.avgCycle} 天` : '—'}</strong></div>
+          <div><small>平均经期长度</small><strong>{view.avgPeriod ? `${view.avgPeriod} 天` : '—'}</strong></div>
+          <div><small>周期变化范围</small><strong>{range}</strong></div>
+        </div>
       </section>
     </div>
     <section className="panel padded-top">
@@ -186,16 +218,24 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
       {view.history.map(item => <article className="history-row" key={item.id}>
         <CalendarDays size={19}/>
         <div><strong>{formatDay(item.start, { year: 'numeric', month: 'long', day: 'numeric' })}{item.end ? ` – ${formatDay(item.end)}` : ''}</strong>
-          <p>{item.periodLength ? `经期 ${item.periodLength} 天` : '未填写结束日期'}{item.cycleLength ? ` · 周期 ${item.cycleLength} 天` : ''}</p>
+          <p>{item.complete ? `经期 ${item.periodLength} 天` : '记录不完整 · 请补充结束日期'}{item.cycleLength ? ` · 周期 ${item.cycleLength} 天` : ''}</p>
           {item.notes && <p>{item.notes}</p>}</div>
         <div className="action-group"><button className="icon-btn" aria-label="编辑经期" onClick={() => onCycle({ item: data.cycles.find(cycle => cycle.id === item.id) })}><Pencil size={16}/></button>
           <button className="icon-btn danger" aria-label="删除经期" onClick={() => deleteCycle(item)}><Trash2 size={16}/></button></div>
       </article>)}
     </section>
     <section className="panel padded-top">
-      <div className="panel-heading"><h2><Activity size={20}/> 趋势</h2></div>
-      <p className="panel-description">{view.avgCycle ? `根据你的记录，已知周期的平均长度为 ${view.avgCycle} 天。` : '目前数据不足以判断周期规律。'}</p>
-      <p className="panel-description">周期阶段和排卵窗口为日期估算，仅供个人记录参考。</p>
+      <div className="panel-heading"><h2><Activity size={20}/> 周期分析</h2></div>
+      {!view.nextDate && <p className="panel-description">目前记录的完整周期不足，暂时不生成趋势判断。</p>}
+      <div className="field-grid cycle-insights">
+        <div><h3>经前失眠记录</h3><p className="panel-description">经期开始前 7 天 · {trends.beforePeriod.length ? trends.beforePeriod.map(date => formatDay(date)).join('、') : '暂无对应记录'}</p></div>
+        <div><h3>经期第5–6天失眠记录</h3><p className="panel-description">{trends.dayFiveSix.length ? trends.dayFiveSix.map(date => formatDay(date)).join('、') : '暂无对应记录'}</p></div>
+        <div><h3>乳房胀痛出现时间</h3><p className="panel-description">{trends.tenderness.length
+          ? trends.tenderness.map(([date, day]) => formatDay(date) + (day ? `（距最近一次开始第 ${day} 天）` : '')).join('、')
+          : '暂无对应记录'}</p></div>
+        <div><h3>排卵痛左右侧统计</h3><p className="panel-description">{Object.entries(trends.ovulation).map(([side, count]) => `${sides[side]} ${count} 次`).join(' · ')}</p></div>
+      </div>
+      <p className="panel-description">这些是根据个人记录的日期估算，仅供记录参考，不用于避孕、诊断或治疗。</p>
       {!!data.observations.length && <details className="cycle-symptoms">
         <summary>查看以往的身体记录</summary>
         {[...data.observations].sort((a, b) => b.date.localeCompare(a.date)).map(item =>

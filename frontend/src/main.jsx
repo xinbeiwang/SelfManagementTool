@@ -1,12 +1,13 @@
 import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { createRoot } from 'react-dom/client';
-import { CalendarDays, CalendarHeart, Check, ChevronRight, CircleAlert, Flower2, Settings as SettingsIcon, Sun } from 'lucide-react';
+import { CalendarDays, CalendarHeart, Check, ChevronRight, CircleAlert, Settings as SettingsIcon, Sun } from 'lucide-react';
 import { UnlockGate } from './unlock.jsx';
 import { BodyPanel, CycleEditor, CyclePage, ObservationEditor } from './body.jsx';
 import { JournalCalendar } from './calendar.jsx';
 import { Detail, JournalPhotos, JournalSections, PhotoPreview, Today } from './journal.jsx';
 import { dateKey, initialData } from './model.js';
 import { connect } from './persistence.js';
+import { brandIcon, PreferencesProvider, usePreferences } from './preferences.jsx';
 import { Settings } from './settings.jsx';
 import { validDay, validateData } from './validate.js';
 import './style.css';
@@ -17,7 +18,7 @@ const nav = [
   { path: '/cycle', label: '周期', icon: CalendarHeart },
   { path: '/settings', label: '设置', icon: SettingsIcon },
 ];
-const route = () => window.location.hash.slice(1) || '/today';
+const route = startPage => window.location.hash.slice(1) || '/' + startPage;
 const insert = (items, newItem) => [newItem, ...items.filter(item => item.id !== newItem.id)];
 const isCalendar = path => path === '/timeline' || path === '/calendar' || path.startsWith('/calendar/');
 const compactViewport = window.matchMedia('(max-width: 700px)');
@@ -30,7 +31,7 @@ function watchCompactViewport(listener) {
 function Navigation({ path }) {
   const active = isCalendar(path) || path.startsWith('/day/') ? '/calendar' : path;
   return <aside className="sidebar">
-    <a className="brand" href="#/today"><span className="brand-icon"><Flower2 size={24} strokeWidth={1.7}/></span>
+    <a className="brand" href="#/today"><img className="brand-icon" src={brandIcon} alt=""/>
       <strong>Diarily</strong></a>
     <nav aria-label="主要导航">{nav.map(({ path, label, icon: Icon }) =>
       <a key={path} href={`#${path}`} aria-current={active === path ? 'page' : undefined}>
@@ -41,7 +42,8 @@ function Navigation({ path }) {
 
 function App({ onLock }) {
   const compact = useSyncExternalStore(watchCompactViewport, isCompact);
-  const [path, setPath] = useState(route);
+  const { startPage, quickNote } = usePreferences();
+  const [path, setPath] = useState(() => route(startPage));
   const [today, setToday] = useState(dateKey);
   const [state, setState] = useState({ data: initialData, revision: 0 });
   const [storage, setStorage] = useState(null);
@@ -54,11 +56,11 @@ function App({ onLock }) {
   const pending = useRef(false);
 
   useEffect(() => {
-    const listener = () => { setPath(route()); window.scrollTo(0, 0); };
+    const listener = () => { setPath(route(startPage)); window.scrollTo(0, 0); };
     window.addEventListener('hashchange', listener);
     const interval = setInterval(() => setToday(dateKey()), 30000);
     return () => { window.removeEventListener('hashchange', listener); clearInterval(interval); };
-  }, []);
+  }, [startPage]);
   useEffect(() => {
     let current = true;
     connect().then(async driver => {
@@ -188,10 +190,10 @@ function App({ onLock }) {
         : path === '/cycle' ? <CyclePage today={today} data={data} onCycle={target => setModal({ kind: 'cycle', ...target })}
           onObservation={observation} deleteCycle={item => remove('cycles', item, '经期记录')} deleteObservation={removeObservation}/>
         : path === '/settings' ? <Settings data={data} mode={storage.mode} onChange={commit} onPhoto={viewPhoto} onLock={onLock} busy={notice?.kind === 'busy'}/>
-        : detail ? <Detail day={day} onAdd={add} compact={compact}
+        : detail ? <Detail day={day} onAdd={quickNote ? add : undefined} compact={compact}
           empty={!entries.length && !observations.length}>{todayContent}</Detail>
         : path.startsWith('/day/') ? <div className="empty-panel"><h1>日期无效</h1><a className="text-btn" href="#/calendar">返回日历</a></div>
-        : <Today today={today} entries={textEntries} onAdd={add} compact={compact}>{todayContent}</Today>}
+        : <Today today={today} entries={textEntries} onAdd={quickNote ? add : undefined} compact={compact}>{todayContent}</Today>}
     </main>
     {notice && !notice.inline && <div className={`toast ${notice.kind}`} role="status">{notice.kind === 'ok' ? <><Check size={17}/> 已保存</> :
       notice.kind === 'busy' ? '正在保存…' : <button onClick={notice.retry}><CircleAlert size={17}/> 保存失败，点击重试</button>}</div>}
@@ -204,7 +206,7 @@ function App({ onLock }) {
 }
 
 createRoot(document.getElementById('root')).render(
-  <UnlockGate renderJournal={onLock => <App onLock={onLock}/>}/>,
+  <PreferencesProvider><UnlockGate renderJournal={onLock => <App onLock={onLock}/>}/></PreferencesProvider>,
 );
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   window.addEventListener('load', () => navigator.serviceWorker.register('/sw.js').catch(() => {}));

@@ -1,4 +1,4 @@
-import { initialData } from './model.js';
+import { initialData, journalData } from './model.js';
 import { fetchWithSession } from './session.js';
 
 function openDb() {
@@ -80,7 +80,10 @@ export async function connect() {
     mode,
     load: () => localTransaction('readonly', (store, done) => {
       const request = store.get('state');
-      request.onsuccess = () => done(request.result ?? { data: initialData, revision: 0 });
+      request.onsuccess = () => {
+        const existing = request.result;
+        done(existing ? { ...existing, data: journalData(existing.data) } : { data: initialData, revision: 0 });
+      };
     }),
     save: (data, revision) => localTransaction('readwrite', (store, done, abort) => {
       const request = store.get('state');

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { cycleView, initialData, newId, shiftDate } from './model.js';
+import { cycleView, initialData, newId, shiftDate, symptomTrends } from './model.js';
 import { validDay, validateData } from './validate.js';
 
 test('calendar dates stay consistent across leap days and DST', () => {
@@ -14,12 +14,46 @@ test('cycle history derives length from successive starts and includes both peri
   const view = cycleView([
     { start: '2026-11-18', end: '2026-11-22' },
     { start: '2026-10-19', end: '2026-10-23' },
-  ], initialData.settings, '2026-12-03');
+  ], '2026-12-03');
   assert.equal(view.avgCycle, 30);
   assert.equal(view.avgPeriod, 5);
-  assert.equal(view.day, 16);
-  assert.equal(view.phase, '预计排卵窗口');
+  assert.equal(view.nextDate, '2026-12-18');
+  assert.equal(view.completeCount, 2);
   assert.deepEqual(view.window, ['2026-12-02', '2026-12-06']);
+});
+
+test('predictions use intervals between adjacent complete records and show wide variation', () => {
+  const first = { start: '2026-07-01', end: '2026-07-01', cycleLength: 99 };
+  const second = { start: '2026-07-25', end: '2026-07-30' };
+  const third = { start: '2026-08-28', end: '2026-09-02' };
+  const view = cycleView([third, first, second], '2026-09-03');
+  assert.equal(view.history.at(-1).periodLength, 1);
+  assert.equal(view.history.at(-1).cycleLength, 24);
+  assert.equal(view.avgCycle, 29);
+  assert.equal(view.avgPeriod, 4);
+  assert.deepEqual([view.minCycle, view.maxCycle], [24, 34]);
+  assert.deepEqual(view.range, ['2026-09-21', '2026-10-01']);
+  assert.equal(view.nextDate, '2026-09-26');
+  assert.equal(cycleView([first]).nextDate, null);
+  const incomplete = cycleView([first, { ...second, end: '' }, third]);
+  assert.equal(incomplete.completeCount, 2);
+  assert.equal(incomplete.history[1].complete, false);
+  assert.equal(incomplete.avgCycle, null);
+  assert.equal(incomplete.nextDate, null);
+});
+
+test('symptom analysis uses recorded onset and period dates', () => {
+  const { history } = cycleView([{ start: '2026-09-06', end: '2026-09-10' }]);
+  const observation = (date, type, side) => ({ date, events: [{ type, side }] });
+  const trends = symptomTrends([
+    observation('2026-09-05', 'insomnia'), observation('2026-09-10', 'insomnia'),
+    observation('2026-09-11', 'insomnia'), observation('2026-09-08', 'breast_tenderness'),
+    observation('2026-09-21', 'ovulation_pain', 'left'), observation('2026-09-22', 'ovulation_pain'),
+  ], history);
+  assert.deepEqual(trends.beforePeriod, ['2026-09-05']);
+  assert.deepEqual(trends.dayFiveSix, ['2026-09-10']);
+  assert.deepEqual(trends.tenderness, [['2026-09-08', 3]]);
+  assert.deepEqual(trends.ovulation, { left: 1, right: 0, both: 0, unknown: 1 });
 });
 
 test('backup validation rejects duplicate entries and references to server-only photos', () => {

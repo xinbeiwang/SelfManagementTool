@@ -15,8 +15,8 @@ function readCookie(request) {
     .map(value => value.trim()).find(value => value.startsWith(cookieName + '='))?.slice(cookieName.length + 1);
 }
 
-function sessionCookie(value = '') {
-  return `${cookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict; Max-Age=${value ? lifetime : 0}`;
+function sessionCookie(value = '', maxAge = value ? lifetime : 0) {
+  return `${cookieName}=${value}; Path=/; HttpOnly; Secure; SameSite=Strict${maxAge === null ? '' : `; Max-Age=${maxAge}`}`;
 }
 
 export function createAccess(pin, store, secret = randomBytes(32)) {
@@ -26,12 +26,12 @@ export function createAccess(pin, store, secret = randomBytes(32)) {
   const fingerprint = token => digest(token).toString('hex');
 
   return {
-    async unlock(input) {
+    async unlock(input, remember = true) {
       const match = validPin(input) && timingSafeEqual(digest(input), expected);
       const nonce = match ? randomBytes(32).toString('base64url') : null;
       const token = nonce ? nonce + '.' + sign(nonce).toString('base64url') : null;
       const result = await store.issue(match, token ? fingerprint(token) : null);
-      return result.status === 'unlocked' ? { ...result, cookie: sessionCookie(token) } : result;
+      return result.status === 'unlocked' ? { ...result, cookie: sessionCookie(token, remember ? lifetime : null) } : result;
     },
     async verify(request) {
       const token = readCookie(request);
@@ -45,6 +45,9 @@ export function createAccess(pin, store, secret = randomBytes(32)) {
     async lock(session) {
       await store.lock(session.hash);
       return sessionCookie();
+    },
+    persistence(request, session, remember) {
+      return sessionCookie(readCookie(request), remember ? Math.max(0, Math.floor((session.expiresAt - Date.now()) / 1000)) : null);
     },
   };
 }

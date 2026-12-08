@@ -84,8 +84,9 @@ export function createHttpApi(env, { netlify = false, maxBody = defaultMaxBody }
       if (unlock) {
         if (request.method !== 'POST') return methodNotAllowed();
         if (!loggedUnlockConfig) { loggedUnlockConfig = true; logUnlock(null); }
-        const { pin: input } = await readJson(request, 8 * 1024) ?? {};
-        const result = await access.unlock(input);
+        const { pin: input, remember = true } = await readJson(request, 8 * 1024) ?? {};
+        if (typeof remember !== 'boolean') throw invalid('解锁设置无效');
+        const result = await access.unlock(input, remember);
         if (result.status === 'invalid') throw invalid('PIN 或密码不正确，请重试', 401);
         if (result.status === 'limited') return json({ error: '尝试次数过多，请稍后再试' }, 429,
           new Headers({ 'Retry-After': String(result.retryAfter) }));
@@ -96,6 +97,13 @@ export function createHttpApi(env, { netlify = false, maxBody = defaultMaxBody }
       }
       if (path === '/api/session') {
         if (request.method === 'GET') return json({ expiresAt: session.expiresAt });
+        if (request.method === 'PATCH') {
+          const { remember } = await readJson(request, 8 * 1024) ?? {};
+          if (typeof remember !== 'boolean') throw invalid('解锁设置无效');
+          return json({ expiresAt: session.expiresAt }, 200, new Headers({
+            'Set-Cookie': access.persistence(request, session, remember),
+          }));
+        }
         if (request.method === 'DELETE') {
           return json({ locked: true }, 200, new Headers({ 'Set-Cookie': await access.lock(session) }));
         }

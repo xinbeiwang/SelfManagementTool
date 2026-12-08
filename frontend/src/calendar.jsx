@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { ChevronLeft, ChevronRight, HeartPulse, Image } from 'lucide-react';
-import { dateKey, daysBetween, formatDay, parseDate, shiftDate } from './model.js';
+import { dateKey, daysBetween, parseDate, shiftDate } from './model.js';
+import { useDisplayDate, usePreferences } from './preferences.jsx';
 
 const markers = [
   { id: 'journal', label: '日记' },
@@ -16,6 +17,9 @@ function Marker({ marker }) {
 }
 
 export function JournalCalendar({ month, today, entries, observations }) {
+  const formatDay = useDisplayDate();
+  const { weekStart } = usePreferences();
+  const weekdays = ['日', '一', '二', '三', '四', '五', '六'];
   const [filter, setFilter] = useState('all');
   const first = parseDate(month);
   function offsetMonth(offset) {
@@ -23,7 +27,7 @@ export function JournalCalendar({ month, today, entries, observations }) {
     date.setMonth(date.getMonth() + offset);
     return dateKey(date);
   }
-  const start = shiftDate(month, -((first.getDay() + 6) % 7));
+  const start = shiftDate(month, -((first.getDay() - weekStart + 7) % 7));
   const weeks = Math.ceil(daysBetween(start, offsetMonth(1)) / 7);
   const records = useMemo(() => {
     const dates = new Map();
@@ -56,7 +60,7 @@ export function JournalCalendar({ month, today, entries, observations }) {
         </div>
       </div>
       <div className="calendar-grid">
-        {['一', '二', '三', '四', '五', '六', '日'].map(day => <span className="weekday" key={day}>周{day}</span>)}
+        {[...weekdays.slice(weekStart), ...weekdays.slice(0, weekStart)].map(day => <span className="weekday" key={day}>周{day}</span>)}
         {Array.from({ length: weeks * 7 }, (_, index) => {
           const day = shiftDate(start, index);
           const visible = legend.filter(marker => records.get(day)?.has(marker.id));

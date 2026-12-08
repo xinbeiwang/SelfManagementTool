@@ -14,8 +14,8 @@ export const symptoms = {
   abdominal_pain: '腹痛', headache: '头痛', mood_swings: '情绪波动', fatigue: '疲劳',
 };
 export const sides = { left: '左侧', right: '右侧', both: '双侧', unknown: '未记录' };
-export const defaultSettings = { cycleLength: 28, periodLength: 5, side: 'unknown' };
-export const initialData = { entries: [], cycles: [], observations: [], settings: defaultSettings };
+export const initialData = { entries: [], cycles: [], observations: [] };
+export const journalData = ({ entries, cycles, observations }) => ({ entries, cycles, observations });
 export const newId = () => globalThis.crypto?.randomUUID?.() ??
   '10000000-1000-4000-8000-100000000000'.replace(/[018]/g, c =>
     (Number(c) ^ crypto.getRandomValues(new Uint8Array(1))[0] & (15 >> Number(c) / 4)).toString(16));
@@ -34,30 +34,68 @@ export function shiftDate(iso, days) {
 export function daysBetween(a, b) {
   return Math.round((Date.parse(b) - Date.parse(a)) / 86400000);
 }
-export const formatDay = (iso, options = { month: 'long', day: 'numeric' }) =>
-  new Intl.DateTimeFormat('zh-CN', options).format(parseDate(iso));
+export function formatDay(iso, options = { month: 'long', day: 'numeric' }, dateFormat = 'localized') {
+  if (dateFormat === 'iso' && options.month && options.day && !options.weekday) {
+    return options.year ? iso : iso.slice(5);
+  }
+  return new Intl.DateTimeFormat('zh-CN', options).format(parseDate(iso));
+}
 export const sectionFor = id => sections.find(section => section.id === id) ?? sections[6];
 
-export function cycleView(cycles, settings, today) {
-  const history = [...cycles].sort((a, b) => b.start.localeCompare(a.start));
-  const finished = history.map((cycle, i) => ({
-    ...cycle,
-    periodLength: cycle.end ? daysBetween(cycle.start, cycle.end) + 1 : cycle.periodLength,
-    cycleLength: cycle.cycleLength ?? (i > 0 ? daysBetween(cycle.start, history[i - 1].start) : null),
-  }));
-  const current = finished.find(cycle => cycle.start <= today);
-  const mean = values => values.length ? Math.round(values.reduce((a, b) => a + b) / values.length) : null;
-  const avgCycle = mean(finished.map(cycle => cycle.cycleLength).filter(Boolean));
-  const avgPeriod = mean(finished.map(cycle => cycle.periodLength).filter(Boolean));
-  const length = avgCycle ?? settings.cycleLength;
-  const period = current?.periodLength ?? avgPeriod ?? settings.periodLength;
-  const day = current ? daysBetween(current.start, today) + 1 : 0;
-  const ovulation = current && length >= 20 ? shiftDate(current.start, length - 14) : null;
-  const window = ovulation ? [shiftDate(ovulation, -2), shiftDate(ovulation, 2)] : null;
-  let phase = '暂无周期';
-  if (day > length && !(current?.end && today <= current.end)) phase = '等待下次记录';
-  else if (day && day <= period) phase = current.end || day === 1 ? '经期' : '预计经期';
-  else if (window && today >= window[0] && today <= window[1]) phase = '预计排卵窗口';
-  else if (day) phase = window && today > window[1] ? '预计黄体期' : '预计卵泡期';
-  return { history: finished, current, day, phase, window, avgCycle, avgPeriod };
+const average = values => values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
+
+export function cycleView(cycles, today = dateKey()) {
+  const ordered = [...cycles].sort((a, b) => a.start.localeCompare(b.start));
+  const history = ordered.map((cycle, index) => {
+    const next = ordered[index + 1];
+    const complete = Boolean(cycle.end);
+    return {
+      ...cycle, complete,
+      periodLength: complete ? daysBetween(cycle.start, cycle.end) + 1 : null,
+      cycleLength: next ? daysBetween(cycle.start, next.start) : null,
+    };
+  });
+  const complete = history.filter(cycle => cycle.complete);
+  const lengths = history
+    .filter((cycle, index) => cycle.complete && history[index + 1]?.complete)
+    .map(cycle => cycle.cycleLength)
+    .filter(length => length > 0);
+  const avgCycle = average(lengths);
+  const avgPeriod = average(complete.map(cycle => cycle.periodLength));
+  const minCycle = lengths.length ? Math.min(...lengths) : null;
+  const maxCycle = lengths.length ? Math.max(...lengths) : null;
+  const latest = history.at(-1);
+  const length = complete.length >= 3 ? avgCycle : lengths.at(-1);
+  const nextDate = complete.length >= 2 && latest?.complete && length ? shiftDate(latest.start, length) : null;
+  const range = nextDate && maxCycle - minCycle >= 7
+    ? [shiftDate(latest.start, minCycle), shiftDate(latest.start, maxCycle)] : null;
+  const window = nextDate && length >= 20 ? [shiftDate(nextDate, -16), shiftDate(nextDate, -12)] : null;
+  return { history: history.reverse(), completeCount: complete.length, intervalCount: lengths.length, latest,
+    avgCycle, avgPeriod, minCycle, maxCycle, nextDate, range, window, pastEstimate: nextDate && nextDate < today };
+}
+
+export function symptomTrends(observations, history) {
+  const periods = history.filter(cycle => cycle.complete);
+  const beforePeriod = new Set();
+  const dayFiveSix = new Set();
+  const tenderness = new Map();
+  const ovulation = { left: 0, right: 0, both: 0, unknown: 0 };
+  for (const { date, events } of observations) {
+    if (events.some(event => event.type === 'insomnia')) {
+      if (periods.some(cycle => {
+        const days = daysBetween(date, cycle.start);
+        return days >= 1 && days <= 7;
+      })) beforePeriod.add(date);
+      if (periods.some(cycle => date <= cycle.end && [4, 5].includes(daysBetween(cycle.start, date)))) dayFiveSix.add(date);
+    }
+    if (events.some(event => event.type === 'breast_tenderness')) {
+      const current = history.find(cycle => cycle.start <= date);
+      tenderness.set(date, current?.complete ? daysBetween(current.start, date) + 1 : null);
+    }
+    for (const event of events) if (event.type === 'ovulation_pain') {
+      ovulation[Object.hasOwn(ovulation, event.side) ? event.side : 'unknown']++;
+    }
+  }
+  return { beforePeriod: [...beforePeriod].sort().reverse(), dayFiveSix: [...dayFiveSix].sort().reverse(),
+    tenderness: [...tenderness].sort(([a], [b]) => b.localeCompare(a)), ovulation };
 }

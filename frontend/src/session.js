@@ -18,17 +18,24 @@ export async function fetchWithSession(url, options) {
   return response;
 }
 
-export async function unlockApp(pin) {
+export async function unlockApp(pin, remember) {
   const response = await fetch('/api/unlock', {
     method: 'POST', cache: 'no-store',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ pin }),
+    body: JSON.stringify({ pin, remember }),
   });
   const result = await response.json().catch(() => null);
   if (!response.ok || !Number.isSafeInteger(result?.expiresAt)) {
     throw new Error(result?.error ?? '暂时无法解锁，请稍后重试');
   }
   return result;
+}
+
+export async function updateSessionPersistence(remember) {
+  const response = await fetchWithSession('/api/session', {
+    method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ remember }),
+  });
+  if (!response.ok) throw new Error('暂时无法更新解锁设置，请重试');
 }
 
 export async function lockApp() {

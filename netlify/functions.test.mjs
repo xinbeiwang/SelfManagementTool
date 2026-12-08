@@ -123,6 +123,25 @@ async function openSession(env) {
   return { cookie: response.headers.getSetCookie()[0].split(';')[0], response };
 }
 
+test('remembering unlock changes cookie duration without extending the server session', async t => {
+  const { env } = await storageFixture(t);
+  const unlock = createFunction('unlock', env);
+  const session = createFunction('session', env);
+  const response = await unlock(request('/api/unlock', 'POST', { pin, remember: false }));
+  assert.equal(response.status, 200);
+  const original = response.headers.getSetCookie()[0];
+  assert.match(original, /HttpOnly; Secure; SameSite=Strict$/);
+  const cookie = original.split(';')[0];
+  const expected = await response.json();
+  assert.equal((await session(request('/api/session', 'PATCH', { remember: true }))).status, 401);
+  const remembered = await session(request('/api/session', 'PATCH', { remember: true }, { Cookie: cookie }));
+  assert.equal(remembered.status, 200);
+  assert.match(remembered.headers.getSetCookie()[0], /; Max-Age=\d+$/);
+  assert.deepEqual(await remembered.json(), expected);
+  const browserOnly = await session(request('/api/session', 'PATCH', { remember: false }, { Cookie: cookie }));
+  assert.equal(browserOnly.headers.getSetCookie()[0], original);
+});
+
 test('Netlify Functions create, reload, edit and delete records and stream private images', async t => {
   const { env, photos } = await storageFixture(t);
   const { cookie } = await openSession(env);

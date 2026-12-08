@@ -1,6 +1,11 @@
 import { cycleView, daysBetween, shiftDate } from './model.js';
 
+export const dailyReminderSetting = 'dailyReminderEnabled';
+export const defaultDailyReminderTime = '20:00';
+export const validReminderTime = time => typeof time === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time);
+
 export const reminderOptions = [
+  [dailyReminderSetting, '每日记录提醒', '每天固定时间提醒，不会检查当天是否已经有记录。'],
   ['periodReminderEnabled', '预计月经前提醒', '根据完整周期估算，默认在预计月经日前 2 天提醒。'],
   ['ovulationReminderEnabled', '预计排卵窗口提醒', '默认在预计窗口开始前 1 天提醒。'],
   ['inactiveReminderEnabled', '长时间没有记录时提醒', '连续 3 天没有新增普通日记时提醒一次。'],
@@ -8,11 +13,27 @@ export const reminderOptions = [
 ];
 export const reminderDefaults = Object.fromEntries(reminderOptions.map(([key]) => [key, false]));
 
-export function dateInZone(time, zone) {
-  const parts = new Intl.DateTimeFormat('en-CA', { timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit' })
+function localClock(time, zone) {
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: zone, year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  })
     .formatToParts(new Date(time));
   const get = type => parts.find(part => part.type === type).value;
-  return [get('year'), get('month'), get('day')].join('-');
+  return { date: [get('year'), get('month'), get('day')].join('-'), time: [get('hour'), get('minute')].join(':') };
+}
+
+export const dateInZone = (time, zone) => localClock(time, zone).date;
+
+export function dailyReminderOccurrence(state, now) {
+  if (!state.enabled?.[dailyReminderSetting]) return null;
+  const { date, time } = localClock(now, state.dailyReminderTimeZone ?? state.timeZone ?? 'UTC');
+  if (time < (state.dailyReminderTime ?? defaultDailyReminderTime)) return null;
+  return {
+    setting: dailyReminderSetting, key: date, title: '今天的记录时间到了，记下此刻的生活吧。',
+    action: '写日记', href: '#/today',
+    dismissed: (state.dismissed?.[dailyReminderSetting] ?? '') >= date,
+    sent: (state.sent?.[dailyReminderSetting] ?? '') >= date,
+  };
 }
 
 export function latestDiaryEntry(entries, lastEntryAt, now) {
@@ -31,7 +52,8 @@ export function reminderSnapshot(state, data, firstUsedAt, now = new Date()) {
   const lastBackupAt = state.lastBackupAt ?? null;
   const backupSince = lastBackupAt ?? firstUsedAt;
   const enabled = { ...reminderDefaults, ...state.enabled };
-  const reminders = [];
+  const daily = dailyReminderOccurrence(state, now);
+  const reminders = daily ? [daily] : [];
 
   function add(setting, key, due, title, action, href, detailDate) {
     if (enabled[setting] && due) reminders.push({

@@ -140,8 +140,10 @@ test('reminder preferences are private, default off and persist across Functions
   const path = '/api/reminders';
   const initial = await (await handler(request(path, 'GET', undefined, headers))).json();
   assert.deepEqual(initial.enabled, {
-    periodReminderEnabled: false, ovulationReminderEnabled: false, inactiveReminderEnabled: false, backupReminderEnabled: false,
+    dailyReminderEnabled: false, periodReminderEnabled: false, ovulationReminderEnabled: false,
+    inactiveReminderEnabled: false, backupReminderEnabled: false,
   });
+  assert.equal(initial.dailyReminderTime, '20:00');
   assert.deepEqual(initial.due, []);
   assert.equal(initial.publicKey, null);
   const context = { deploy: { context: 'production' }, site: { url: 'https://journal.example' } };
@@ -159,6 +161,17 @@ test('reminder preferences are private, default off and persist across Functions
   const exported = await (await next(request(path, 'PATCH', { type: 'backup' }, headers))).json();
   assert.ok(exported.lastBackupAt);
   assert.deepEqual(exported.due, []);
+  const daily = { type: 'preferences', setting: 'dailyReminderEnabled', enabled: true, timeZone: 'Europe/Berlin' };
+  assert.equal((await next(request(path, 'PATCH', { ...daily, time: '24:00' }, headers))).status, 400);
+  for (const time of ['00:00', '08:07', '23:59']) {
+    assert.equal((await next(request(path, 'PATCH', { ...daily, time }, headers))).status, 200);
+    const reloaded = await (await createFunction('reminders', env)(request(path, 'GET', undefined, headers))).json();
+    assert.equal(reloaded.dailyReminderTime, time);
+    assert.equal(reloaded.enabled.dailyReminderEnabled, true);
+  }
+  const disabled = await (await next(request(path, 'PATCH', { ...daily, enabled: false }, headers))).json();
+  assert.equal(disabled.enabled.dailyReminderEnabled, false);
+  assert.equal(disabled.dailyReminderTime, '23:59');
 });
 
 test('remembering unlock changes cookie duration without extending the server session', async t => {

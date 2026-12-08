@@ -1,6 +1,7 @@
 import { createECDH, createHash } from 'node:crypto';
 import { generateVAPIDKeys, sendNotification } from 'web-push';
-import { dateInZone, latestDiaryEntry, reminderDefaults, reminderSnapshot } from '../frontend/src/reminder-model.js';
+import { dailyReminderOccurrence, dailyReminderSetting, dateInZone, defaultDailyReminderTime,
+  latestDiaryEntry, reminderDefaults, reminderSnapshot, validReminderTime } from '../frontend/src/reminder-model.js';
 
 const failure = (message, publicStatus = 400) => Object.assign(new Error(message), { publicStatus });
 const subscriptionId = subscription => subscription
@@ -57,12 +58,18 @@ export async function resolvePushConfig(store, env, productionUrl) {
   return state.pushKeys?.subject ? state.pushKeys : null;
 }
 
-export async function reminderApi(storage, vapid, action, now = new Date()) {
+export async function reminderApi(storage, vapid, action, now = new Date(), device = {}) {
   const { data } = await storage.load();
   const { state, first_used_at } = await update(storage.reminders, ({ state, first_used_at }) => {
     const lastEntryAt = latestDiaryEntry(data.entries, state.lastEntryAt, now);
-    const next = lastEntryAt !== (state.lastEntryAt ?? null) ? { ...state, lastEntryAt } : { ...state };
-    if (!action) return lastEntryAt !== (state.lastEntryAt ?? null) ? next : null;
+    const next = { ...state };
+    if (lastEntryAt !== (state.lastEntryAt ?? null)) next.lastEntryAt = lastEntryAt;
+    const timeZone = device.timeZone;
+    if (state.enabled?.[dailyReminderSetting] && timeZone && timeZone.length <= 100 && timeZone !== state.dailyReminderTimeZone &&
+      (!state.subscription || subscriptionId(state.subscription) === device.subscriptionId)) {
+      try { dateInZone(now, timeZone); next.dailyReminderTimeZone = timeZone; } catch { /* Retain the saved time zone. */ }
+    }
+    if (!action) return next.lastEntryAt !== state.lastEntryAt || next.dailyReminderTimeZone !== state.dailyReminderTimeZone ? next : null;
     switch (action.type) {
       case 'preferences': {
         const { setting, enabled, timeZone } = action;
@@ -70,6 +77,11 @@ export async function reminderApi(storage, vapid, action, now = new Date()) {
           throw failure('提醒设置无效');
         }
         try { dateInZone(now, timeZone); } catch { throw failure('时区无效'); }
+        if (setting === dailyReminderSetting) {
+          const dailyReminderTime = action.time ?? state.dailyReminderTime ?? defaultDailyReminderTime;
+          if (!validReminderTime(dailyReminderTime)) throw failure('请输入有效的提醒时间');
+          return { ...next, dailyReminderTime, dailyReminderTimeZone: timeZone, enabled: { ...state.enabled, [setting]: enabled } };
+        }
         return { ...next, timeZone, enabled: { ...state.enabled, [setting]: enabled } };
       }
       case 'backup':
@@ -111,6 +123,7 @@ export async function reminderApi(storage, vapid, action, now = new Date()) {
   const result = reminderSnapshot(state, data, first_used_at, now);
   return {
     enabled: result.enabled, lastBackupAt: result.lastBackupAt,
+    dailyReminderTime: state.dailyReminderTime ?? defaultDailyReminderTime,
     due: result.reminders.filter(item => !item.dismissed).map(({ sent, dismissed, ...item }) => item),
     publicKey: vapid?.publicKey ?? null,
     subscriptionId: subscriptionId(state.subscription),
@@ -153,24 +166,26 @@ export async function markScheduledAttempt(store, now = new Date()) {
   await update(store, ({ state }) => ({ ...state, lastScheduledAttemptAt: now.toISOString() }));
 }
 
-export async function deliverReminders(storage, vapid, now = new Date(), send = sendNotification) {
+export async function deliverReminders(storage, vapid, now = new Date(), send = sendNotification, dailyOnly = false) {
   if (!vapid) return;
   const row = await storage.reminders.read();
   if (!row.state.subscription) return;
-  const { data } = await storage.load();
-  const due = reminderSnapshot(row.state, data, row.first_used_at, now).reminders
-    .filter(item => !item.sent && !item.dismissed);
+  const data = dailyOnly ? null : (await storage.load()).data;
+  const occurrences = ({ state, first_used_at }) => dailyOnly
+    ? [dailyReminderOccurrence(state, now)].filter(Boolean)
+    : reminderSnapshot(state, data, first_used_at, now).reminders;
+  const due = occurrences(row).filter(item => !item.sent && !item.dismissed);
   let failed = false;
   for (const { setting, key } of due) {
     // Re-read and reserve before sending so overlapping scheduled invocations do not duplicate delivery.
     const current = await storage.reminders.read();
-    const { state, revision, first_used_at } = current;
+    const { state, revision } = current;
     const subscription = state.subscription;
-    if (!subscription || !reminderSnapshot(state, data, first_used_at, now).reminders
+    if (!subscription || !occurrences(current)
       .some(item => item.setting === setting && item.key === key && !item.sent && !item.dismissed)) continue;
     if (!await storage.reminders.update(revision, { ...state, sent: { ...state.sent, [setting]: key } })) continue;
     try {
-      await send(subscription, JSON.stringify({ type: 'reminder' }), {
+      await send(subscription, JSON.stringify({ type: setting === dailyReminderSetting ? 'daily' : 'reminder' }), {
         vapidDetails: vapid, TTL: 3600, timeout: 5000,
       });
     } catch (issue) {

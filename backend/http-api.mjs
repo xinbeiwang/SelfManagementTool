@@ -115,7 +115,10 @@ export function createHttpApi(env, { netlify = false, maxBody = defaultMaxBody }
           console.error('Unable to prepare reminder push keys');
           return null;
         }) : null;
-        if (request.method === 'GET') return json(await reminderApi(storage, vapid));
+        if (request.method === 'GET') return json(await reminderApi(storage, vapid, null, new Date(), {
+          timeZone: request.headers.get('X-Diarily-Time-Zone'),
+          subscriptionId: request.headers.get('X-Diarily-Subscription'),
+        }));
         if (request.method === 'PATCH') {
           const action = await readJson(request, 8 * 1024);
           if (!action || typeof action !== 'object' || Array.isArray(action)) throw invalid('提醒操作无效');

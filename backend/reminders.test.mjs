@@ -142,3 +142,47 @@ test('the queued test uses the same encrypted transport when the app is closed',
   assert.equal((await reminderApi(store, vapid, null, checkAt)).testPending, false);
   assert.equal((await store.reminders.read()).state.lastScheduledCheckAt, checkAt.toISOString());
 });
+
+test('daily diary reminder checks local wall time independently of existing entries', async () => {
+  const store = fixture({});
+  const at = time => new Date(time + ':00Z');
+  const morning = { type: 'preferences', setting: 'dailyReminderEnabled', enabled: true, time: '08:07', timeZone: 'Asia/Shanghai' };
+  const check = (time, action, timeZone) => reminderApi(store, null, action, at(time), { timeZone });
+  const initial = await check('2026-12-07T23:59');
+  assert.equal(initial.enabled.dailyReminderEnabled, false);
+  assert.equal(initial.dailyReminderTime, '20:00');
+  await check('2026-12-08T00:00', morning);
+  assert.deepEqual((await check('2026-12-08T00:06')).due, []);
+  const first = (await check('2026-12-08T00:07')).due[0];
+  assert.equal(first.key, '2026-12-08');
+  assert.equal(first.href, '#/today');
+  store.data.entries.push({ section: 'life', createdAt: at('2026-12-08T00:01').toISOString() });
+  assert.equal((await check('2026-12-08T00:08')).due[0].key, first.key);
+  await check('2026-12-08T00:08', { type: 'dismiss', setting: first.setting, key: first.key });
+  assert.deepEqual((await check('2026-12-08T12:00', { ...morning, time: '20:00' })).due, []);
+  assert.deepEqual((await check('2026-12-09T12:00', null, 'Europe/Berlin')).due, []);
+  assert.equal((await check('2026-12-09T19:00')).due[0].key, '2026-12-09');
+});
+
+test('minute scheduler sends at most one daily push before allowing the next local date', async () => {
+  const store = fixture({ enabled: { dailyReminderEnabled: true }, dailyReminderTime: '23:59', dailyReminderTimeZone: 'UTC' });
+  const vapid = await resolvePushConfig(store.reminders, {}, 'https://journal.example');
+  const value = { endpoint: 'https://fcm.googleapis.com/fcm/send/demo',
+    keys: { p256dh: generateVAPIDKeys().publicKey, auth: Buffer.alloc(16).toString('base64url') } };
+  await reminderApi(store, vapid, { type: 'subscription', value }, clock('2026-12-08'));
+  let count = 0;
+  const send = async (target, payload) => {
+    assert.equal(target.endpoint, value.endpoint);
+    assert.deepEqual(JSON.parse(payload), { type: 'daily' });
+    count++;
+  };
+  const tick = iso => deliverReminders(store, vapid, new Date(iso), send, true);
+  await tick('2026-12-08T23:58:00Z');
+  assert.equal(count, 0);
+  await Promise.all([tick('2026-12-08T23:59:00Z'), tick('2026-12-08T23:59:01Z')]);
+  assert.equal(count, 1);
+  await tick('2026-12-09T00:00:00Z');
+  assert.equal(count, 1);
+  await tick('2026-12-09T23:59:00Z');
+  assert.equal(count, 2);
+});

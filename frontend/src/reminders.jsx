@@ -1,8 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Bell } from 'lucide-react';
 import { useDisplayDate } from './preferences.jsx';
-import { reminderOptions } from './reminder-model.js';
+import { dailyReminderSetting, defaultDailyReminderTime, reminderOptions, validReminderTime } from './reminder-model.js';
 import { fetchWithSession } from './session.js';
+
+const deviceTimeZone = () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
 
 export function useReminders(storage, data, today, lastBackup) {
   const [snapshot, setSnapshot] = useState(null);
@@ -11,11 +13,20 @@ export function useReminders(storage, data, today, lastBackup) {
   const sequence = useRef(0);
   const writing = useRef(false);
   const cloud = storage?.mode === 'cloud';
+  const dailyEnabled = Boolean(snapshot?.enabled[dailyReminderSetting]);
 
   async function request(action) {
+    const headers = { 'X-Diarily-Time-Zone': deviceTimeZone() };
+    if (!action && dailyEnabled) {
+      try {
+        const registration = await navigator.serviceWorker?.getRegistration();
+        const id = await subscriptionId(await registration?.pushManager?.getSubscription());
+        if (id) headers['X-Diarily-Subscription'] = id;
+      } catch { /* The server can use the existing time zone. */ }
+    }
     const response = await fetchWithSession('/api/reminders', action ? {
       method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(action),
-    } : undefined);
+    } : { headers });
     if (!response.ok) {
       const result = await response.json().catch(() => null);
       throw new Error(result?.error ?? '暂时无法读取提醒');
@@ -42,8 +53,9 @@ export function useReminders(storage, data, today, lastBackup) {
     const check = () => { if (!document.hidden) void refresh(); };
     void refresh();
     document.addEventListener('visibilitychange', check);
-    return () => { active = false; document.removeEventListener('visibilitychange', check); };
-  }, [cloud, data, today, lastBackup]);
+    const timer = dailyEnabled ? setInterval(check, 30_000) : null;
+    return () => { active = false; clearInterval(timer); document.removeEventListener('visibilitychange', check); };
+  }, [cloud, data, today, lastBackup, dailyEnabled]);
 
   async function save(action) {
     if (!cloud || writing.current) throw new Error('提醒服务暂不可用，请稍后重试。');
@@ -90,6 +102,9 @@ export function ReminderSettings({ reminders, forecast }) {
   const [authorizing, setAuthorizing] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
+  const savedDailyTime = snapshot?.dailyReminderTime ?? defaultDailyReminderTime;
+  const [dailyTime, setDailyTime] = useState(savedDailyTime);
+  useEffect(() => { setDailyTime(savedDailyTime); }, [savedDailyTime]);
   useEffect(() => {
     let active = true;
     async function refresh() {
@@ -105,15 +120,16 @@ export function ReminderSettings({ reminders, forecast }) {
     return () => { active = false; window.removeEventListener('focus', check); };
   }, []);
 
-  async function requestPermission() {
-    setFeedback('');
+  async function requestPermission(permissionRequest, fromDaily = false) {
+    if (!fromDaily) setFeedback('');
     setError('');
     setAuthorizing(true);
     let registration;
     let created;
     try {
       if (!snapshot?.publicKey) throw new Error('此部署尚未启用后台推送。');
-      const result = await Notification.requestPermission();
+      const result = await (permissionRequest ?? Notification.requestPermission());
+      if (!result) throw new Error('暂时无法申请系统通知权限，仍可使用应用内提醒。');
       setPermission(result);
       if (result !== 'granted') return;
       registration = await navigator.serviceWorker.getRegistration();
@@ -131,7 +147,7 @@ export function ReminderSettings({ reminders, forecast }) {
       if (!previous) created = subscription;
       await save({ type: 'subscription', value: subscription.toJSON() });
       setBrowserSubscription({ id: await subscriptionId(subscription), key: subscription.options.applicationServerKey });
-      setFeedback('已保存此浏览器的通知订阅。');
+      if (!fromDaily) setFeedback('已保存此浏览器的通知订阅。');
     } catch (issue) {
       await created?.unsubscribe().catch(() => {});
       setError(issue.message || '暂时无法开启通知。');
@@ -157,6 +173,33 @@ export function ReminderSettings({ reminders, forecast }) {
     matchesPushKey(browserSubscription.key, snapshot.publicKey);
   const canEnablePush = pushConfigured && !subscribed && ['default', 'granted'].includes(permission);
   const enabledCount = snapshot && reminderOptions.filter(([setting]) => snapshot.enabled[setting]).length;
+  const dailyEnabled = Boolean(snapshot?.enabled[dailyReminderSetting]);
+
+  async function savePreference(setting, enabled, time) {
+    setFeedback('');
+    setError('');
+    const daily = setting === dailyReminderSetting;
+    try {
+      await save({ type: 'preferences', setting, enabled, time, timeZone: deviceTimeZone() });
+      setFeedback(daily ? '每日记录提醒已保存' : '已保存提醒设置。');
+      return true;
+    } catch (issue) { setError(issue.message); return false; }
+  }
+
+  async function toggleReminder(setting, enabled) {
+    const asking = setting === dailyReminderSetting && enabled && canEnablePush;
+    // Request during the checkbox gesture, before saving preferences over the network.
+    const permissionRequest = asking ? Notification.requestPermission().catch(() => null) : null;
+    if (asking) setAuthorizing(true);
+    const saved = await savePreference(setting, enabled);
+    if (saved && setting === dailyReminderSetting && !enabled) setDailyTime(savedDailyTime);
+    if (permissionRequest && saved) await requestPermission(permissionRequest, true);
+    else if (asking) {
+      const result = await permissionRequest;
+      if (result) setPermission(result);
+      setAuthorizing(false);
+    }
+  }
 
   async function queueTest() {
     setFeedback('');
@@ -176,7 +219,7 @@ export function ReminderSettings({ reminders, forecast }) {
     </>}
     {(canEnablePush || snapshot?.subscriptionId) && <div className="action-group wrap">
       {canEnablePush &&
-        <button className="soft-btn" onClick={requestPermission}
+        <button className="soft-btn" onClick={() => requestPermission()}
           disabled={saving || authorizing}>开启系统通知</button>}
       {snapshot?.subscriptionId &&
         <button className="soft-btn" onClick={disableNotifications} disabled={saving || authorizing}>关闭系统通知</button>}
@@ -188,21 +231,26 @@ export function ReminderSettings({ reminders, forecast }) {
     </p>}
     {!cloud && <p className="panel-description">提醒设置需要连接 Supabase。</p>}
     {loadError && <p className="error-text" role="alert">{loadError}</p>}
-    {reminderOptions.map(([setting, label, description], index) => <div key={setting}>
+    {reminderOptions.map(([setting, label, description]) => <div key={setting}>
       <label className="settings-toggle">
         <input type="checkbox" checked={Boolean(snapshot?.enabled[setting])} disabled={!snapshot || saving || authorizing}
-          onChange={async event => {
-            const enabled = event.target.checked;
-            setFeedback('');
-            setError('');
-            try {
-              await save({ type: 'preferences', setting, enabled, timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC' });
-              setFeedback('已保存提醒设置。');
-            } catch (issue) { setError(issue.message); }
-          }}/>
+          onChange={event => toggleReminder(setting, event.target.checked)}/>
         <span>{label}</span>
       </label>
-      <p className="panel-description">{description}{index === 0 && forecast.nextDate ? ' 预计月经日期 ' + formatDay(forecast.nextDate) : ''}</p>
+      <p className="panel-description">{description}{setting === 'periodReminderEnabled' && forecast.nextDate ? ' 预计月经日期 ' + formatDay(forecast.nextDate) : ''}</p>
+      {setting === dailyReminderSetting && dailyEnabled && <>
+        <p className="panel-description">当前方式：{subscribed ? '系统通知' : '打开应用时检查'}</p>
+        <form className="action-group wrap" onSubmit={async event => {
+          event.preventDefault();
+          await savePreference(dailyReminderSetting, true, dailyTime);
+        }}>
+          <label className="form-field">提醒时间
+            <input type="time" required value={dailyTime} onChange={event => setDailyTime(event.target.value)}/>
+          </label>
+          <button type="submit" className="soft-btn" disabled={saving || authorizing ||
+            !validReminderTime(dailyTime) || dailyTime === savedDailyTime}>保存时间</button>
+        </form>
+      </>}
     </div>)}
     {!forecast.nextDate && <p className="panel-description">记录更多完整周期后即可预测</p>}
     {feedback && <p className="panel-description" role="status">{feedback}</p>}

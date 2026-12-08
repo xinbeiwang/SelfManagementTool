@@ -47,10 +47,14 @@ async function update(store, change) {
 
 export async function resolvePushConfig(store, env, productionUrl) {
   if ([env.VAPID_PUBLIC_KEY, env.VAPID_PRIVATE_KEY, env.VAPID_SUBJECT].some(Boolean)) return pushConfig(env);
-  if (!URL.canParse(productionUrl) || new URL(productionUrl).protocol !== 'https:') return null;
-  const { state } = await update(store, ({ state }) =>
-    state.pushKeys ? null : { ...state, pushKeys: generateVAPIDKeys() });
-  return { ...state.pushKeys, subject: new URL(productionUrl).origin };
+  if (!productionUrl) return null;
+  const parsed = URL.canParse(productionUrl) ? new URL(productionUrl) : null;
+  const subject = parsed?.protocol === 'https:' ? parsed.origin : null;
+  const { state } = await update(store, ({ state }) => {
+    if (state.pushKeys?.subject || !subject) return null;
+    return { ...state, pushKeys: { ...(state.pushKeys ?? generateVAPIDKeys()), subject } };
+  });
+  return state.pushKeys?.subject ? state.pushKeys : null;
 }
 
 export async function reminderApi(storage, vapid, action, now = new Date()) {
@@ -115,7 +119,7 @@ export async function reminderApi(storage, vapid, action, now = new Date()) {
   };
 }
 
-async function deliverTest(store, vapid, now, send) {
+export async function deliverTest(store, vapid, now, send = sendNotification) {
   const { state, revision } = await store.read();
   const { subscription, testPush } = state;
   if (!testPush || now.getTime() - Date.parse(testPush.requestedAt) < 20_000) return;
@@ -143,6 +147,10 @@ export async function runScheduledReminders(storage, vapid, now = new Date(), se
   }
   if (failed) throw new Error('Scheduled reminder delivery failed');
   await update(storage.reminders, ({ state }) => ({ ...state, lastScheduledCheckAt: now.toISOString() }));
+}
+
+export async function markScheduledAttempt(store, now = new Date()) {
+  await update(store, ({ state }) => ({ ...state, lastScheduledAttemptAt: now.toISOString() }));
 }
 
 export async function deliverReminders(storage, vapid, now = new Date(), send = sendNotification) {

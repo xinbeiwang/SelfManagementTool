@@ -6,6 +6,9 @@
   directory = "netlify/functions"
   node_bundler = "esbuild"
 
+[functions."send-reminders"]
+  schedule = "*/15 * * * *"
+
 [[redirects]]
   from = "/api/unlock"
   to = "/.netlify/functions/unlock"

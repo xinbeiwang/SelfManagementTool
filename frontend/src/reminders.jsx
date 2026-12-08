@@ -75,11 +75,18 @@ function pushKeyBytes(key) {
   return Uint8Array.from(atob(base64.padEnd(Math.ceil(base64.length / 4) * 4, '=')), value => value.charCodeAt(0));
 }
 
+function matchesPushKey(key, publicKey) {
+  if (!key || !publicKey) return false;
+  const expected = pushKeyBytes(publicKey);
+  const actual = new Uint8Array(key);
+  return actual.length === expected.length && actual.every((byte, index) => byte === expected[index]);
+}
+
 export function ReminderSettings({ reminders, forecast }) {
   const formatDay = useDisplayDate();
   const { snapshot, saving, save, loadError, cloud } = reminders;
   const [permission, setPermission] = useState(browserPermission);
-  const [browserSubscriptionId, setBrowserSubscriptionId] = useState(null);
+  const [browserSubscription, setBrowserSubscription] = useState(null);
   const [authorizing, setAuthorizing] = useState(false);
   const [feedback, setFeedback] = useState('');
   const [error, setError] = useState('');
@@ -90,7 +97,7 @@ export function ReminderSettings({ reminders, forecast }) {
       const registration = await navigator.serviceWorker?.getRegistration();
       const subscription = await registration?.pushManager.getSubscription();
       const id = await subscriptionId(subscription);
-      if (active) setBrowserSubscriptionId(id);
+      if (active) setBrowserSubscription(subscription ? { id, key: subscription.options.applicationServerKey } : null);
     }
     const check = () => void refresh().catch(() => {});
     check();
@@ -113,20 +120,17 @@ export function ReminderSettings({ reminders, forecast }) {
       if (!registration?.active) throw new Error('应用正在准备通知，请刷新页面后重试。');
       const applicationServerKey = pushKeyBytes(snapshot.publicKey);
       let previous = await registration.pushManager.getSubscription();
-      if (previous) {
-        const existingKey = new Uint8Array(previous.options.applicationServerKey);
-        if (existingKey.length !== applicationServerKey.length ||
-          !existingKey.every((byte, index) => byte === applicationServerKey[index])) {
-          await previous.unsubscribe();
-          previous = null;
-        }
+      if (previous && (!matchesPushKey(previous.options.applicationServerKey, snapshot.publicKey) ||
+        await subscriptionId(previous) !== snapshot.subscriptionId)) {
+        await previous.unsubscribe();
+        previous = null;
       }
       const subscription = previous ?? await registration.pushManager.subscribe({
         userVisibleOnly: true, applicationServerKey,
       });
       if (!previous) created = subscription;
       await save({ type: 'subscription', value: subscription.toJSON() });
-      setBrowserSubscriptionId(await subscriptionId(subscription));
+      setBrowserSubscription({ id: await subscriptionId(subscription), key: subscription.options.applicationServerKey });
       setFeedback('已保存此浏览器的通知订阅。');
     } catch (issue) {
       await created?.unsubscribe().catch(() => {});
@@ -142,21 +146,22 @@ export function ReminderSettings({ reminders, forecast }) {
       await save({ type: 'subscription', value: null });
       const registration = await navigator.serviceWorker.getRegistration();
       await (await registration?.pushManager.getSubscription())?.unsubscribe();
-      setBrowserSubscriptionId(null);
+      setBrowserSubscription(null);
       setFeedback('已关闭系统通知。');
     } catch (issue) { setError(issue.message); }
     finally { setAuthorizing(false); }
   }
 
   const pushConfigured = Boolean(snapshot?.publicKey);
-  const subscribed = permission === 'granted' && browserSubscriptionId && snapshot?.subscriptionId === browserSubscriptionId;
+  const subscribed = permission === 'granted' && browserSubscription?.id && snapshot?.subscriptionId === browserSubscription.id &&
+    matchesPushKey(browserSubscription.key, snapshot.publicKey);
   const canEnablePush = pushConfigured && !subscribed && ['default', 'granted'].includes(permission);
   const enabledCount = snapshot && reminderOptions.filter(([setting]) => snapshot.enabled[setting]).length;
 
   async function queueTest() {
     setFeedback('');
     setError('');
-    try { await save({ type: 'test-push', subscriptionId: browserSubscriptionId }); }
+    try { await save({ type: 'test-push', subscriptionId: browserSubscription.id }); }
     catch (issue) { setError(issue.message); }
   }
 

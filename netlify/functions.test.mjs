@@ -22,6 +22,7 @@ async function storageFixture(t) {
   const photos = new Map();
   const signedObjects = new Map();
   const sessions = new Map();
+  let reminders = { revision: 0, first_used_at: '2026-10-01T10:00:00Z', state: {} };
   let failures = 0;
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://localhost');
@@ -40,6 +41,13 @@ async function storageFixture(t) {
       return send({ Key: path });
     }
     if (req.headers.apikey !== key) return send({}, 401);
+    if (url.pathname === '/rest/v1/journal_reminders') {
+      if (req.method === 'GET') return send([reminders]);
+      const patch = JSON.parse((await read()).toString());
+      if (url.searchParams.get('revision') !== 'eq.' + reminders.revision) return send([]);
+      reminders = { ...reminders, ...patch };
+      return send([reminders]);
+    }
     if (url.pathname.endsWith('/rpc/journal_access_unlock')) {
       const { matches, session_hash } = JSON.parse((await read()).toString());
       assert.equal(typeof matches, 'boolean');
@@ -122,6 +130,31 @@ async function openSession(env) {
   assert.equal(response.status, 200);
   return { cookie: response.headers.getSetCookie()[0].split(';')[0], response };
 }
+
+test('reminder preferences are private, default off and persist across Functions invocations', async t => {
+  const { env } = await storageFixture(t);
+  const handler = createFunction('reminders', env);
+  assert.equal((await handler(request('/api/reminders'))).status, 401);
+  const { cookie } = await openSession(env);
+  const headers = { Cookie: cookie };
+  const path = '/api/reminders';
+  const initial = await (await handler(request(path, 'GET', undefined, headers))).json();
+  assert.deepEqual(initial.enabled, {
+    periodReminderEnabled: false, ovulationReminderEnabled: false, inactiveReminderEnabled: false, backupReminderEnabled: false,
+  });
+  assert.deepEqual(initial.due, []);
+  assert.equal(initial.publicKey, null);
+  assert.equal((await handler(request(path, 'PATCH', {
+    type: 'preferences', setting: 'backupReminderEnabled', enabled: true, timeZone: 'Europe/Berlin',
+  }, headers))).status, 200);
+  const next = createFunction('reminders', env);
+  const saved = await (await next(request(path, 'GET', undefined, headers))).json();
+  assert.equal(saved.enabled.backupReminderEnabled, true);
+  assert.equal(saved.due[0].href, '#/settings/data');
+  const exported = await (await next(request(path, 'PATCH', { type: 'backup' }, headers))).json();
+  assert.ok(exported.lastBackupAt);
+  assert.deepEqual(exported.due, []);
+});
 
 test('remembering unlock changes cookie duration without extending the server session', async t => {
   const { env } = await storageFixture(t);

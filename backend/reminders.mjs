@@ -1,0 +1,123 @@
+import { createECDH, createHash } from 'node:crypto';
+import { sendNotification } from 'web-push';
+import { dateInZone, latestDiaryEntry, reminderDefaults, reminderSnapshot } from '../frontend/src/reminder-model.js';
+
+const failure = (message, publicStatus = 400) => Object.assign(new Error(message), { publicStatus });
+
+export function pushConfig(env) {
+  const { VAPID_PUBLIC_KEY: publicKey, VAPID_PRIVATE_KEY: privateKey, VAPID_SUBJECT: subject } = env;
+  if (!subject || !publicKey || !privateKey) return null;
+  try {
+    if (!['https:', 'mailto:'].includes(new URL(subject).protocol)) return null;
+    const key = createECDH('prime256v1');
+    key.setPrivateKey(Buffer.from(privateKey, 'base64url'));
+    if (key.getPublicKey().toString('base64url') !== publicKey) return null;
+    return { subject, publicKey, privateKey };
+  } catch { return null; }
+}
+
+function cleanSubscription(value) {
+  if (value === null) return null;
+  const { endpoint, keys } = value ?? {};
+  if (typeof endpoint !== 'string' || endpoint.length > 2000 || !URL.canParse(endpoint) ||
+    !/^[\w-]{87}$/.test(keys?.p256dh ?? '') || !/^[\w-]{22}$/.test(keys?.auth ?? '')) {
+    throw failure('通知订阅无效');
+  }
+  const url = new URL(endpoint);
+  const routes = {
+    'https://fcm.googleapis.com': '/fcm/send/',
+    'https://updates.push.services.mozilla.com': '/wpush/',
+    'https://web.push.apple.com': '/',
+  };
+  if (!Object.hasOwn(routes, url.origin) || !url.pathname.startsWith(routes[url.origin]) ||
+    url.username || url.password || url.hash) throw failure('当前浏览器的推送服务暂不受支持');
+  return { endpoint, keys: { p256dh: keys.p256dh, auth: keys.auth } };
+}
+
+async function update(store, change) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const row = await store.read();
+    const next = change(row);
+    if (!next || await store.update(row.revision, next)) return { ...row, state: next ?? row.state };
+  }
+  throw failure('提醒设置刚刚有更新，请重试', 409);
+}
+
+export async function reminderApi(storage, vapid, action, now = new Date()) {
+  const { data } = await storage.load();
+  const { state, first_used_at } = await update(storage.reminders, ({ state, first_used_at }) => {
+    const lastEntryAt = latestDiaryEntry(data.entries, state.lastEntryAt, now);
+    const next = lastEntryAt !== (state.lastEntryAt ?? null) ? { ...state, lastEntryAt } : { ...state };
+    if (!action) return lastEntryAt !== (state.lastEntryAt ?? null) ? next : null;
+    switch (action.type) {
+      case 'preferences': {
+        const { setting, enabled, timeZone } = action;
+        if (!Object.hasOwn(reminderDefaults, setting) || typeof enabled !== 'boolean' || typeof timeZone !== 'string' || timeZone.length > 100) {
+          throw failure('提醒设置无效');
+        }
+        try { dateInZone(now, timeZone); } catch { throw failure('时区无效'); }
+        return { ...next, timeZone, enabled: { ...state.enabled, [setting]: enabled } };
+      }
+      case 'backup':
+        return { ...next, lastBackupAt: now.toISOString() };
+      case 'restore-backup-time': {
+        const time = typeof action.time === 'string' ? Date.parse(action.time) : NaN;
+        if (!Number.isFinite(time) || time > now.getTime()) return null;
+        if (state.lastBackupAt && time <= Date.parse(state.lastBackupAt)) return null;
+        return { ...next, lastBackupAt: new Date(time).toISOString() };
+      }
+      case 'dismiss': {
+        const { setting, key } = action;
+        const { reminders } = reminderSnapshot(next, data, first_used_at, now);
+        if (!reminders.some(item => item.setting === setting && item.key === key)) return null;
+        return { ...next, dismissed: { ...state.dismissed, [setting]: key } };
+      }
+      case 'subscription':
+        if (action.value !== null && !vapid) throw failure('后台推送尚未配置', 503);
+        return { ...next, subscription: cleanSubscription(action.value) };
+      default:
+        throw failure('提醒操作无效');
+    }
+  });
+  const result = reminderSnapshot(state, data, first_used_at, now);
+  return {
+    enabled: result.enabled, lastBackupAt: result.lastBackupAt,
+    due: result.reminders.filter(item => !item.dismissed).map(({ sent, dismissed, ...item }) => item),
+    publicKey: vapid?.publicKey ?? null,
+    subscriptionId: state.subscription ? createHash('sha256').update(state.subscription.endpoint).digest('hex') : null,
+  };
+}
+
+export async function deliverReminders(storage, vapid, now = new Date(), send = sendNotification) {
+  if (!vapid) return;
+  const row = await storage.reminders.read();
+  if (!row.state.subscription) return;
+  const { data } = await storage.load();
+  const due = reminderSnapshot(row.state, data, row.first_used_at, now).reminders
+    .filter(item => !item.sent && !item.dismissed);
+  let failed = false;
+  for (const { setting, key } of due) {
+    // Re-read and reserve before sending so overlapping scheduled invocations do not duplicate delivery.
+    const current = await storage.reminders.read();
+    const { state, revision, first_used_at } = current;
+    const subscription = state.subscription;
+    if (!subscription || !reminderSnapshot(state, data, first_used_at, now).reminders
+      .some(item => item.setting === setting && item.key === key && !item.sent && !item.dismissed)) continue;
+    if (!await storage.reminders.update(revision, { ...state, sent: { ...state.sent, [setting]: key } })) continue;
+    try {
+      await send(subscription, JSON.stringify({ type: 'reminder' }), {
+        vapidDetails: vapid, TTL: 3600, timeout: 5000,
+      });
+    } catch (issue) {
+      const expired = [404, 410].includes(issue.statusCode);
+      await update(storage.reminders, ({ state: value }) => {
+        if (value.sent?.[setting] !== key) return null;
+        const sent = { ...value.sent };
+        delete sent[setting];
+        return { ...value, sent, subscription: expired && subscription.endpoint === value.subscription?.endpoint ? null : value.subscription };
+      });
+      if (!expired) failed = true;
+    }
+  }
+  if (failed) throw new Error('Push delivery failed');
+}

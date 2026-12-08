@@ -8,6 +8,7 @@ import { Detail, JournalPhotos, JournalSections, PhotoPreview, Today } from './j
 import { dateKey, initialData } from './model.js';
 import { connect } from './persistence.js';
 import { brandIcon, PreferencesProvider, usePreferences } from './preferences.jsx';
+import { ReminderCards, useReminders } from './reminders.jsx';
 import { Settings } from './settings.jsx';
 import { validDay, validateData } from './validate.js';
 import './style.css';
@@ -29,7 +30,7 @@ function watchCompactViewport(listener) {
 }
 
 function Navigation({ path }) {
-  const active = isCalendar(path) || path.startsWith('/day/') ? '/calendar' : path;
+  const active = isCalendar(path) || path.startsWith('/day/') ? '/calendar' : path === '/settings/data' ? '/settings' : path;
   return <aside className="sidebar">
     <a className="brand" href="#/today"><img className="brand-icon" src={brandIcon} alt=""/>
       <strong>Diarily</strong></a>
@@ -42,7 +43,7 @@ function Navigation({ path }) {
 
 function App({ onLock }) {
   const compact = useSyncExternalStore(watchCompactViewport, isCompact);
-  const { startPage, quickNote } = usePreferences();
+  const { startPage, quickNote, lastBackup } = usePreferences();
   const [path, setPath] = useState(() => route(startPage));
   const [today, setToday] = useState(dateKey);
   const [state, setState] = useState({ data: initialData, revision: 0 });
@@ -102,6 +103,7 @@ function App({ onLock }) {
   }
 
   const { data } = state;
+  const reminders = useReminders(storage, data, today, lastBackup);
   const day = path.startsWith('/day/') ? path.split('/')[2] : today;
   const detail = path === `/day/${day}` && validDay(day);
   const requestedMonth = path.match(/^\/calendar\/(\d{4}-\d{2})$/)?.[1];
@@ -183,13 +185,15 @@ function App({ onLock }) {
   return <div className="shell">
     <Navigation path={path}/>
     <main>
+      {storage && <ReminderCards reminders={reminders}/>}
       {!storage ? <div className="empty-panel" role="status">
         <h1>{loadError ? '无法读取日记' : '正在读取日记…'}</h1>
         {loadError && <><p>{loadError}</p><button className="primary-btn" onClick={() => { setLoadError(''); setLoadAttempt(n => n + 1); }}>重试</button></>}
       </div> : isCalendar(path) ? <JournalCalendar month={month} entries={data.entries} observations={data.observations} today={today}/>
         : path === '/cycle' ? <CyclePage today={today} data={data} onCycle={target => setModal({ kind: 'cycle', ...target })}
           onObservation={observation} deleteCycle={item => remove('cycles', item, '经期记录')} deleteObservation={removeObservation}/>
-        : path === '/settings' ? <Settings data={data} mode={storage.mode} onChange={commit} onPhoto={viewPhoto} onLock={onLock} busy={notice?.kind === 'busy'}/>
+        : (path === '/settings' || path === '/settings/data') ? <Settings data={data} today={today} mode={storage.mode}
+          reminders={reminders} openData={path === '/settings/data'} onChange={commit} onPhoto={viewPhoto} onLock={onLock} busy={notice?.kind === 'busy'}/>
         : detail ? <Detail day={day} onAdd={quickNote ? add : undefined} compact={compact}
           empty={!entries.length && !observations.length}>{todayContent}</Detail>
         : path.startsWith('/day/') ? <div className="empty-panel"><h1>日期无效</h1><a className="text-btn" href="#/calendar">返回日历</a></div>

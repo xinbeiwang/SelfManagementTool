@@ -259,3 +259,7 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 @media (max-width: 700px) {
   .settings-feedback { top: calc(108px + env(safe-area-inset-top)); }
 }
+.app-reminders { display: grid; gap: .5rem; margin-bottom: 1rem; }
+.reminder-card { display: flex; align-items: flex-start; gap: .75rem; }
+.reminder-card > svg { flex: none; margin-top: .2rem; }
+.reminder-card p { margin: 0; }

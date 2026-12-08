@@ -1,6 +1,7 @@
 import { validateData } from '../frontend/src/validate.js';
 import { createAccess, createLocalAccessStore, validPin } from './access.mjs';
 import { createSupabase } from './supabase.mjs';
+import { pushConfig, reminderApi } from './reminders.mjs';
 
 const defaultMaxBody = 96 * 1024 * 1024;
 const privateHeaders = { 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' };
@@ -67,6 +68,7 @@ export function createHttpApi(env, { netlify = false, maxBody = defaultMaxBody }
     };
   }
   const access = createAccess(pin, storage?.access ?? createLocalAccessStore(), key);
+  const vapid = netlify ? pushConfig(env) : null;
   const allowedHosts = new Set([host, 'localhost', '127.0.0.1', '[::1]'].filter(Boolean).map(value => value.toLowerCase()));
   let loggedUnlockConfig = false;
 
@@ -109,6 +111,14 @@ export function createHttpApi(env, { netlify = false, maxBody = defaultMaxBody }
         }
       }
       if (!storage) return json({ error: '未启用云端存储' }, 404);
+      if (path === '/api/reminders') {
+        if (request.method === 'GET') return json(await reminderApi(storage, vapid));
+        if (request.method === 'PATCH') {
+          const action = await readJson(request, 8 * 1024);
+          if (!action || typeof action !== 'object' || Array.isArray(action)) throw invalid('提醒操作无效');
+          return json(await reminderApi(storage, vapid, action));
+        }
+      }
       if (path === '/api/data') {
         if (request.method === 'GET') return json(await storage.load());
         if (netlify && request.method === 'POST') {

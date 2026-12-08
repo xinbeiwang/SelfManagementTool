@@ -1,7 +1,8 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Bell, Download, Eye, HardDrive, LockKeyhole, NotebookPen, Shield, Trash2, Upload } from 'lucide-react';
 import { cycleView, initialData, journalData, sectionFor, sides, symptoms } from './model.js';
-import { reminders, useDisplayDate, usePreferences } from './preferences.jsx';
+import { useDisplayDate, usePreferences } from './preferences.jsx';
+import { ReminderSettings } from './reminders.jsx';
 import { fetchWithSession, updateSessionPersistence } from './session.js';
 import { validateData } from './validate.js';
 
@@ -59,15 +60,18 @@ function Toggle({ label, checked, onChange, disabled }) {
     onChange={event => onChange(event.target.checked)}/><span>{label}</span></label>;
 }
 
-export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
+export function Settings({ data, today, mode, reminders, openData, onChange, onPhoto, onLock, busy }) {
   const preferences = usePreferences();
   const { update } = preferences;
   const formatDay = useDisplayDate();
   const [activity, setActivity] = useState('');
   const [error, setError] = useState('');
   const file = useRef(null);
+  const exportButton = useRef(null);
   const photos = data.entries.flatMap(entry => entry.images.map(photo => ({ entry, photo })));
   const disabled = busy || !!activity;
+  const lastBackup = [reminders.snapshot?.lastBackupAt, preferences.lastBackup].filter(Boolean).sort().at(-1);
+  useEffect(() => { if (openData) exportButton.current?.focus(); }, [openData]);
 
   async function run(label, action) {
     if (activity || busy) return;
@@ -90,8 +94,15 @@ export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
         })),
       })));
       download(JSON.stringify({ version: 1, data: journalData({ ...data, entries }) }), 'diarily.json', 'application/json');
-      update({ lastBackup: new Date().toISOString() });
+      await recordBackup();
     });
+  }
+
+  async function recordBackup() {
+    update({ lastBackup: new Date().toISOString() });
+    if (!reminders.cloud) return;
+    try { await reminders.save({ type: 'backup' }); }
+    catch { throw new Error('文件已导出，但备份时间尚未同步。'); }
   }
 
   function importData(event) {
@@ -140,11 +151,14 @@ export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
     <SettingsPanel icon={HardDrive} title="数据管理">
       <p className="panel-description">导出全部数据（含原图）请选择 JSON。CSV 适合表格查看，包含图片名称。</p>
       <div className="action-group wrap">
-        <button className="soft-btn" onClick={exportJson} disabled={disabled}><Download size={17}/> 导出为 JSON</button>
-        <button className="soft-btn" onClick={() => download(csvExport(data), 'diarily.csv', 'text/csv;charset=utf-8')} disabled={disabled}><Download size={17}/> 导出为 CSV</button>
+        <button ref={exportButton} className="soft-btn" onClick={exportJson} disabled={disabled}><Download size={17}/> 导出为 JSON</button>
+        <button className="soft-btn" onClick={() => run('正在导出…', async () => {
+          download(csvExport(data), 'diarily.csv', 'text/csv;charset=utf-8');
+          await recordBackup();
+        })} disabled={disabled}><Download size={17}/> 导出为 CSV</button>
         <button className="soft-btn" onClick={() => file.current.click()} disabled={disabled}><Upload size={17}/> 导入备份</button>
       </div>
-      <p className="panel-description">最近一次导出备份：{preferences.lastBackup ? new Date(preferences.lastBackup).toLocaleString('zh-CN') : '尚未导出'}</p>
+      <p className="panel-description">最近一次导出备份：{lastBackup ? new Date(lastBackup).toLocaleString('zh-CN') : '尚未导出'}</p>
       <div className="action-group wrap">
         <button className="soft-btn danger" disabled={disabled || !photos.length} onClick={() => {
           if (confirmRemoval('删除所有图片')) run('正在删除图片…', () => onChange(old => ({
@@ -189,9 +203,7 @@ export function Settings({ data, mode, onChange, onPhoto, onLock, busy }) {
     </SettingsPanel>
 
     <SettingsPanel icon={Bell} title="提醒设置">
-      <p className="panel-description">可先保存提醒偏好。当前版本尚未发送通知。</p>
-      {reminders.map(([id, label]) => <Toggle key={id} label={label} checked={Boolean(preferences.reminders[id])}
-        onChange={enabled => update({ reminders: { ...preferences.reminders, [id]: enabled } })}/>)}
+      <ReminderSettings reminders={reminders} forecast={cycleView(data.cycles, today)}/>
     </SettingsPanel>
 
     <SettingsPanel icon={Eye} title="显示设置">

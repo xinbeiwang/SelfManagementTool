@@ -4,10 +4,12 @@
 
 已有日记数据的项目，在 Supabase SQL Editor 执行 [单用户访问保护迁移](../supabase/migrations/20261203000000_journal_access.sql) 一次。新建项目先执行 [初始数据库迁移](../supabase/migrations/20261202000000_journal.sql)。访问保护迁移只增加会话和尝试次数表与对应函数，保留现有单用户数据和私有 `journal-images` 桶。
 
+部署提醒功能前，在 Supabase SQL Editor 执行 [提醒迁移](../supabase/migrations/20261208000000_journal_reminders.sql) 一次。迁移新增仅服务端可访问的 `journal_reminders`，保存单用户开关、上次活动和导出时间、提醒处理状态及可选通知订阅。现有日记、图片、周期和访问保护表保持原样。
+
 ## 部署到 Netlify
 
 1. 在 Netlify 的 **Environment variables** 为 **Functions** 运行时配置 `SUPABASE_URL`、`SUPABASE_SECRET_KEY` 和 `APP_ACCESS_PIN`。将后两项标记为敏感值。PIN 或密码至少 8 个字符，建议使用较长、随机的值。将真实的 PIN 留在 Netlify 设置中。
-2. 使用 GitHub 仓库根目录作为基础目录，生产分支选 `main`。`netlify.toml` 会运行 `npm run build`、发布 `dist` 并部署 `netlify/functions` 下的五个函数。浏览器构建无需配置 Supabase 变量。
+2. 使用 GitHub 仓库根目录作为基础目录，生产分支选 `main`。`netlify.toml` 会运行 `npm run build`、发布 `dist` 并部署 `netlify/functions`。浏览器构建无需配置 Supabase 变量。
 3. 触发部署后，在无痕窗口打开站点并输入 PIN。刷新页面应保持解锁。打开「设置」选择「锁定应用」可撤销当前会话。会话最多持续 12 小时。输入错误 5 次后会触发全站限速，窗口为 15 分钟。
 4. 手机浏览器登录后的应用可通过菜单选择「安装应用」或「添加到主屏幕」。
 
@@ -22,11 +24,28 @@ for path in \
   /api/data \
   /api/images/00000000-0000-0000-0000-000000000001 \
   /api/session \
+  /api/reminders \
   /.netlify/functions/data
 do
   curl -sS -o /dev/null -w "%{http_code} $path\n" "$site$path"
 done
 ```
+
+## 提醒和可选后台推送
+
+应用内提醒在解锁、切回页面、日期变化或保存记录后检查。四个开关默认关闭。浏览器无须授予通知权限即可使用卡片。
+
+后台系统通知需要 Production 的定时函数与一套固定的 VAPID 密钥。把 `VAPID_PUBLIC_KEY`、`VAPID_PRIVATE_KEY` 和 `VAPID_SUBJECT` 配置为 Netlify **Production / Functions** 环境变量，再重新部署。可以使用 `npx web-push generate-vapid-keys` 生成密钥。主体可填负责人的 `mailto:` 地址。将私钥标记为敏感值。浏览器只接收用于订阅的 VAPID 公钥。定时函数每小时第 15 分钟检查到期提醒，锁屏通知仅显示通用提示。设置页可以订阅当前浏览器，新的订阅会替换上一个设备的订阅。
+
+在 Production 解锁后，开启需要的提醒，再主动点击「开启通知」并在 Android Chrome 允许。关闭页面后，在 Netlify 的 `send-reminders` 函数日志确认定时调用，并在有到期提醒时确认系统收到通知。Netlify Deploy Preview 不会按时间表自动运行。
+
+用测试数据逐项验收应用内提醒：
+
+1. 在新环境首次打开「设置」，确认四个开关全关。开启一个提醒，刷新后检查开关状态。
+2. 在没有完整经期时检查「记录更多完整周期后即可预测」。添加间隔 28 天的两次完整经期，确认周期页生成日期。编辑一个开始日期，再删除一条测试经期，检查预测更新和消失。
+3. 把普通日记最后新增时间设置为 3 天前，确认出现温和提示。点击「知道了」后刷新，确认卡片不重复出现。新增普通日记后，以新增时间为起点等待或模拟新的 3 天间隔。
+4. 把最近导出时间设置为 30 天前，确认备份卡片跳到「导出为 JSON」。导出 JSON 或 CSV 后，确认最近导出时间更新且卡片消失。
+5. 在 Chrome 站点设置拒绝通知权限后刷新。确认拒绝说明可见，开启的应用内提醒仍可显示。
 
 ## 本地开发
 

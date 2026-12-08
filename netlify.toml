@@ -37,6 +37,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/reminders"
+  to = "/.netlify/functions/reminders"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/images/*"
   to = "/.netlify/functions/images/:splat"
   status = 200

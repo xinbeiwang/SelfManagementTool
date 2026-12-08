@@ -17,7 +17,8 @@
     "lucide-react": "^1.86.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
-    "undici": "^7.30.3"
+    "undici": "^7.30.3",
+    "web-push": "^4.0.0"
   },
   "devDependencies": {
     "vite": "^8.4.1"

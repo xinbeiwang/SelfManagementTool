@@ -3,6 +3,7 @@ import { EnvHttpProxyAgent } from 'undici';
 import { photoData } from '../frontend/src/validate.js';
 
 const bucket = 'journal-images';
+const reminderRow = '/rest/v1/journal_reminders?user_id=eq.00000000-0000-4000-8000-000000000001';
 const imageUrl = id => '/api/images/' + id;
 const integer = value => value === '' || value == null ? null : Number(value);
 const objectPath = path => '/storage/v1/object/authenticated/' + bucket + '/' + path;
@@ -78,10 +79,10 @@ export function createSupabase(url, key) {
     throw new Error('SUPABASE_URL must use HTTPS or a local Supabase instance');
   }
   const dispatcher = new EnvHttpProxyAgent();
-  async function request(path, { method = 'GET', body, contentType = 'application/json' } = {}) {
+  async function request(path, { method = 'GET', body, contentType = 'application/json', headers } = {}) {
     const response = await fetch(new URL(path, base), { method, body, dispatcher, redirect: 'error',
       headers: { apikey: key, ...key.startsWith('sb_secret_') ? {} : { Authorization: 'Bearer ' + key },
-        ...(body ? { 'Content-Type': contentType } : {}) },
+        ...(body ? { 'Content-Type': contentType } : {}), ...headers },
       signal: AbortSignal.timeout(25000) });
     if (!response.ok) throw new UpstreamError(response.status, (await response.json().catch(() => null))?.code);
     return response;
@@ -120,6 +121,20 @@ export function createSupabase(url, key) {
     }
   }
   return {
+    reminders: {
+      async read() {
+        const [row] = await (await request(reminderRow)).json();
+        if (!row) throw new Error('Missing reminder state');
+        return row;
+      },
+      async update(revision, state) {
+        const response = await request(reminderRow + '&revision=eq.' + revision, {
+          method: 'PATCH', headers: { Prefer: 'return=representation' },
+          body: JSON.stringify({ state, revision: revision + 1 }),
+        });
+        return (await response.json()).length === 1;
+      },
+    },
     access: {
       issue: (matches, session_hash) => rpc('journal_access_unlock', { matches, session_hash }),
       check: session_hash => rpc('journal_access_check', { session_hash }),

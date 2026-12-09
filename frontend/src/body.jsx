@@ -187,9 +187,9 @@ function Calendar({ today, view, selected, onSelect }) {
         <span><i className="ovulation-peak"/> 预计排卵日</span>
       </>}
     </div>
-    {view.forecasts.length > 0 && <p className="panel-description" role="status">{
+    {view.forecasts.length > 0 ? <p className="panel-description" role="status">{
       [formatDay(selected), ...selection.labels, !selection.inWindow && '不在预计排卵窗口内'].filter(Boolean).join(' · ')
-    }</p>}
+    }</p> : <p className="panel-description">记录满 3 个完整周期后即可预测排卵期</p>}
   </section>;
 }
 
@@ -200,7 +200,6 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
   const trends = symptomTrends(data.observations, view.history);
   const range = view.minCycle === null ? '—' : `${view.minCycle}–${view.maxCycle} 天`;
   const fullDate = day => formatDay(day, { year: 'numeric', month: 'long', day: 'numeric' });
-  const upcoming = view.forecasts[0];
   return <>
     <header className="page-heading"><div><h1>周期</h1><p>查看经期、身体记录和变化趋势。</p></div>
       <button className="primary-btn" onClick={() => onCycle({ date: selected <= today ? selected : today })}><Plus size={19}/> 记录经期</button></header>
@@ -208,27 +207,7 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
       <Calendar today={today} view={view} selected={selected} onSelect={setSelected}/>
       <section className="panel stage-panel">
         <span className="section-icon pink"><HeartPulse size={24}/></span>
-        <div><h2>经期与排卵预测</h2>
-          {upcoming ? <>
-            <ol className="cycle-forecast-list">
-              {view.forecasts.map((forecast, index) => <li key={forecast.start}>
-                <strong>第{['一', '二', '三'][index]}次预计经期</strong>
-                <span><time dateTime={forecast.start}>{fullDate(forecast.start)}</time> 至 <time dateTime={forecast.end}>{fullDate(forecast.end)}</time></span>
-              </li>)}
-            </ol>
-            <dl className="cycle-predictions">
-              {view.range && upcoming.start === view.nextDate && <div><dt>下次经期开始日估算范围</dt><dd>{fullDate(view.range[0])} 至 {fullDate(view.range[1])}</dd></div>}
-              <div><dt>第一次预计排卵日</dt><dd>{fullDate(upcoming.ovulationDate)}</dd></div>
-              <div><dt>第一次预计排卵窗口</dt><dd>{fullDate(upcoming.window[0])} 至 {fullDate(upcoming.window[1])}</dd></div>
-            </dl>
-            <p>根据最近 3 个完整周期估算，平均周期 {view.predictionAverage} 天，平均经期 {view.predictedPeriodLength} 天。</p>
-            <p>仅根据历史周期规律估算，不构成医学建议。</p>
-            {upcoming.start !== view.nextDate && <p>早先的预计经期已过，后续日期仍按最近一次完整记录推算。</p>}
-          </> : <>
-            <p>记录满 3 个完整周期后即可预测排卵期</p>
-            <p>预计下次经期也会在记录充足后显示。</p>
-          </>}
-        </div>
+        <h2>周期概览</h2>
         <div className="cycle-metrics">
           <div><small>历史记录 / 完整周期</small><strong>{view.history.length} / {view.completeCount}</strong></div>
           <div><small>最近一次月经</small><strong>{validDay(view.latest?.start) ? formatDay(view.latest.start) : '—'}</strong></div>

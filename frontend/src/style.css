@@ -126,7 +126,6 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 .calendar-key .ovulation-peak { width: 7px; height: 7px; border-radius: 50%; }
 .stage-panel { display: grid; align-content: start; gap: 13px; background: var(--subtle); }
 .stage-panel h2 { margin: 4px 0 6px; }
-.stage-panel p { color: var(--muted); font-size: calc(13px * var(--font-scale)); line-height: 1.6; }
 .cycle-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
 .cycle-metrics > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .cycle-metrics small, .cycle-metrics strong { display: block; color: var(--muted); font-size: calc(11px * var(--font-scale)); }
@@ -258,11 +257,6 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 .privacy-list { margin: 0; padding-left: 1.25em; color: var(--muted); line-height: 1.65; }
 .privacy-list li + li { margin-top: 6px; }
 .cycle-insights > div { background: var(--subtle); border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
-.cycle-predictions { display: grid; gap: 7px; margin: 8px 0; font-size: calc(13px * var(--font-scale)); }
-.cycle-predictions dt { color: var(--muted); }
-.cycle-predictions dd { margin: 1px 0 0; font-weight: 700; }
-.cycle-forecast-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 7px; }
-.cycle-forecast-list li { display: grid; gap: 3px; border: 1px solid var(--line); background: var(--surface); padding: 8px; border-radius: 8px; font-size: calc(13px * var(--font-scale)); overflow-wrap: anywhere; }
 .cycle-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .calendar-search { display: flex; align-items: center; gap: 8px; min-height: 46px; margin-bottom: 14px; padding: 0 9px; color: var(--muted); background: var(--surface); border: 1px solid var(--input-line); border-radius: 8px; }
 .calendar-search:focus-within { border-color: var(--accent); }

@@ -251,6 +251,7 @@ export function Detail({ day, onAdd, compact, empty, children }) {
 export function PhotoPreview({ photo, onClose }) {
   return <Modal title={photo.name} onClose={onClose} className="photo-modal">
     <img className="large-photo" src={photo.src} alt={photo.name}/>
+    {photo.caption && <p className="panel-description cycle-note">{photo.caption}</p>}
     <a className="text-btn" href={photo.src} download={photo.name}><ArrowDown size={16}/> 保存原图</a>
   </Modal>;
 }

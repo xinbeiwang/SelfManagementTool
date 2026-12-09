@@ -50,6 +50,11 @@ export const sectionFor = id => sections.find(section => section.id === id) ?? s
 
 const average = values => values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null;
 
+function estimatedOvulation(periodStart) {
+  const ovulationDate = shiftDate(periodStart, -14);
+  return { ovulationDate, window: [shiftDate(ovulationDate, -5), shiftDate(ovulationDate, 1)] };
+}
+
 export function cycleView(cycles, today = dateKey()) {
   const ordered = [...cycles].sort((a, b) => (a.start ?? '').localeCompare(b.start ?? ''));
   const history = ordered.map(cycle => {
@@ -80,14 +85,23 @@ export function cycleView(cycles, today = dateKey()) {
   const recentLengths = recent.slice(0, -1).map(cycle => cycle.cycleLength).filter(Boolean);
   const predictionAverage = recent.length === 3 && recentLengths.length === 2 ? average(recentLengths) : null;
   const nextDate = predictionAverage ? shiftDate(latestComplete.start, predictionAverage) : null;
+  const predictedPeriodLength = nextDate ? average(recent.map(cycle => cycle.periodLength)) : null;
+  const forecasts = [];
+  if (nextDate) {
+    const elapsed = daysBetween(latestComplete.start, today);
+    const first = Math.max(1, Math.ceil((elapsed - predictedPeriodLength + 1) / predictionAverage));
+    for (let offset = first; offset < first + 3; offset++) {
+      const start = shiftDate(latestComplete.start, offset * predictionAverage);
+      forecasts.push({ start, end: shiftDate(start, predictedPeriodLength - 1), ...estimatedOvulation(start) });
+    }
+  }
   const shortestRecent = Math.min(...recentLengths);
   const longestRecent = Math.max(...recentLengths);
   const range = nextDate && longestRecent - shortestRecent >= 7
     ? [shiftDate(latestComplete.start, shortestRecent), shiftDate(latestComplete.start, longestRecent)] : null;
-  const ovulationDate = nextDate ? shiftDate(nextDate, -14) : null;
-  const window = ovulationDate ? [shiftDate(ovulationDate, -5), shiftDate(ovulationDate, 1)] : null;
+  const { ovulationDate, window } = nextDate ? estimatedOvulation(nextDate) : { ovulationDate: null, window: null };
   return { history: history.reverse(), completeCount: complete.length, latest, latestComplete,
-    avgCycle, avgPeriod, minCycle, maxCycle, predictionAverage, nextDate, range, ovulationDate, window,
+    avgCycle, avgPeriod, minCycle, maxCycle, predictionAverage, predictedPeriodLength, forecasts, nextDate, range, ovulationDate, window,
     pastEstimate: nextDate && nextDate < today };
 }
 

@@ -21,8 +21,27 @@ test('cycle history derives length from successive starts and includes both peri
   assert.equal(view.completeCount, 2);
   assert.equal(view.ovulationDate, null);
   assert.equal(view.window, null);
+  assert.deepEqual(view.forecasts, []);
 });
 
+test('three forthcoming period ranges use the latest average duration and span month boundaries', () => {
+  const cycles = [
+    { start: '2026-09-30', end: '2026-10-02' },
+    { start: '2026-10-30', end: '2026-11-03' },
+    { start: '2026-11-29', end: '2026-12-05' },
+  ];
+  const view = cycleView(cycles, '2026-12-09');
+  assert.equal(view.predictedPeriodLength, 5);
+  assert.deepEqual(view.forecasts.map(({ start, end }) => [start, end]), [
+    ['2026-12-29', '2027-01-02'], ['2027-01-28', '2027-02-01'], ['2027-02-27', '2027-03-03'],
+  ]);
+  assert.deepEqual(view.forecasts[1].window, ['2027-01-09', '2027-01-15']);
+  assert.equal(cycleView(cycles, '2027-01-02').forecasts[0].start, '2026-12-29');
+  assert.equal(cycleView(cycles, '2027-01-03').forecasts[0].start, '2027-01-28');
+  cycles[2].end = '2026-11-30';
+  assert.equal(cycleView(cycles, '2026-12-09').forecasts[0].end, '2026-12-31');
+  assert.deepEqual(cycleView(cycles.slice(0, 2)).forecasts, []);
+});
 test('predictions use the latest three complete records and show wide variation', () => {
   const first = { start: '2026-07-01', end: '2026-07-01', cycleLength: 99 };
   const second = { start: '2026-07-25', end: '2026-07-30' };

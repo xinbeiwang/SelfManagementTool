@@ -45,6 +45,7 @@ function App({ onLock }) {
   const compact = useSyncExternalStore(watchCompactViewport, isCompact);
   const { startPage, quickNote, lastBackup } = usePreferences();
   const [path, setPath] = useState(() => route(startPage));
+  const [calendarQuery, setCalendarQuery] = useState('');
   const [today, setToday] = useState(dateKey);
   const [state, setState] = useState({ data: initialData, revision: 0 });
   const [storage, setStorage] = useState(null);
@@ -189,13 +190,13 @@ function App({ onLock }) {
       {!storage ? <div className="empty-panel" role="status">
         <h1>{loadError ? '无法读取日记' : '正在读取日记…'}</h1>
         {loadError && <><p>{loadError}</p><button className="primary-btn" onClick={() => { setLoadError(''); setLoadAttempt(n => n + 1); }}>重试</button></>}
-      </div> : isCalendar(path) ? <JournalCalendar month={month} entries={data.entries} observations={data.observations} today={today}/>
+      </div> : isCalendar(path) ? <JournalCalendar month={month} data={data} today={today} query={calendarQuery} onQuery={setCalendarQuery}/>
         : path === '/cycle' ? <CyclePage today={today} data={data} onCycle={target => setModal({ kind: 'cycle', ...target })}
           onObservation={observation} deleteCycle={item => remove('cycles', item, '经期记录')} deleteObservation={removeObservation}/>
         : (path === '/settings' || path === '/settings/data') ? <Settings data={data} today={today} mode={storage.mode}
           reminders={reminders} openData={path === '/settings/data'} onChange={commit} onPhoto={viewPhoto} onLock={onLock} busy={notice?.kind === 'busy'}/>
         : detail ? <Detail day={day} onAdd={quickNote ? add : undefined} compact={compact}
-          empty={!entries.length && !observations.length}>{todayContent}</Detail>
+          empty={!entries.length && !observations.length && !cycleForDay}>{todayContent}</Detail>
         : path.startsWith('/day/') ? <div className="empty-panel"><h1>日期无效</h1><a className="text-btn" href="#/calendar">返回日历</a></div>
         : <Today today={today} entries={textEntries} onAdd={quickNote ? add : undefined} compact={compact}>{todayContent}</Today>}
     </main>

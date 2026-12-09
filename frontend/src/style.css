@@ -261,6 +261,22 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 .cycle-predictions { display: grid; gap: 7px; margin: 8px 0; font-size: calc(13px * var(--font-scale)); }
 .cycle-predictions dt { color: var(--muted); }
 .cycle-predictions dd { margin: 1px 0 0; font-weight: 700; }
+.cycle-forecast-list { list-style: none; margin: 10px 0; padding: 0; display: grid; gap: 7px; }
+.cycle-forecast-list li { display: grid; gap: 3px; border: 1px solid var(--line); background: var(--surface); padding: 8px; border-radius: 8px; font-size: calc(13px * var(--font-scale)); overflow-wrap: anywhere; }
+.cycle-note { white-space: pre-wrap; overflow-wrap: anywhere; }
+.calendar-search { display: flex; align-items: center; gap: 8px; min-height: 46px; margin-bottom: 14px; padding: 0 9px; color: var(--muted); background: var(--surface); border: 1px solid var(--input-line); border-radius: 8px; }
+.calendar-search:focus-within { border-color: var(--accent); }
+.calendar-search > svg { flex: none; }
+.calendar-search input { flex: 1; min-width: 0; padding: 9px 0; color: var(--ink); background: transparent; border: 0; outline: 0; font-size: max(16px, calc(14px * var(--font-scale))); }
+.calendar-search input::placeholder { color: var(--placeholder); }
+.calendar-search input::-webkit-search-cancel-button { display: none; }
+.calendar-search .icon-btn { min-width: 44px; min-height: 44px; }
+.calendar-search-results { list-style: none; padding: 0; margin: 0; display: grid; gap: 8px; }
+.calendar-search-result { display: flex; align-items: center; gap: 12px; min-height: 60px; overflow-wrap: anywhere; }
+.calendar-search-result:hover { border-color: var(--accent); }
+.calendar-search-result > div { flex: 1; min-width: 0; }
+.calendar-search-result img { width: 52px; height: 52px; flex: none; object-fit: cover; border-radius: 7px; }
+.calendar-search-meta { color: var(--muted); font-size: calc(12px * var(--font-scale)); margin-bottom: 4px; }
 .photo-list { grid-template-columns: repeat(auto-fit, minmax(min(150px, 100%), 1fr)); gap: 6px; }
 .photo-list > div { aspect-ratio: auto; min-height: 46px; background: var(--control); }
 .photo-list .editor-photo-preview { text-align: left; padding: 8px 65px 8px 8px; overflow-wrap: anywhere; color: var(--ink); }

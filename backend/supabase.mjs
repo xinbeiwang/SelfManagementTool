@@ -23,7 +23,9 @@ function fromRows(rows) {
       entries: rows.entries.map(row => ({
         id: row.id, date: row.entry_date, section: row.section_type, content: row.content,
         createdAt: row.created_at, updatedAt: row.updated_at,
-        images: (images.get(row.id) ?? []).map(photo => ({ id: photo.id, name: photo.file_name, src: imageUrl(photo.id) })),
+        images: (images.get(row.id) ?? []).map(photo => ({
+          id: photo.id, name: photo.file_name, src: imageUrl(photo.id), ...(photo.caption ? { caption: photo.caption } : {}),
+        })),
       })),
       cycles: rows.cycles.map(row => ({
         id: row.id, start: row.period_start_date, end: row.period_end_date, cycleLength: row.cycle_length,

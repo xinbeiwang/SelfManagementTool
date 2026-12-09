@@ -125,7 +125,6 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 .calendar-key i { width: 9px; height: 9px; border-radius: 3px; }
 .calendar-key .ovulation-peak { width: 7px; height: 7px; border-radius: 50%; }
 .stage-panel { display: grid; align-content: start; gap: 13px; background: var(--subtle); }
-.stage-panel h2 { margin: 4px 0 6px; }
 .cycle-metrics { display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px; }
 .cycle-metrics > div { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
 .cycle-metrics small, .cycle-metrics strong { display: block; color: var(--muted); font-size: calc(11px * var(--font-scale)); }
@@ -136,7 +135,7 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 .history-row > div:nth-child(2) { flex: 1; min-width: 0; }
 .history-row strong { font-size: calc(13px * var(--font-scale)); }
 .history-row p { font-size: calc(12px * var(--font-scale)); margin-top: 3px; color: var(--muted); overflow-wrap: anywhere; white-space: pre-wrap; }
-.cycle-symptoms { margin-top: 12px; font-size: calc(13px * var(--font-scale)); }
+.cycle-symptoms { margin-top: 16px; font-size: calc(13px * var(--font-scale)); }
 .cycle-symptoms summary { cursor: pointer; color: var(--accent); }
 .modal { width: min(510px, calc(100% - 24px)); max-height: calc(100dvh - 26px); background: var(--surface); border: 1px solid #e6deef; border-radius: 17px; color: var(--ink); padding: 0; box-shadow: 0 13px 54px #2e20443d; }
 .modal::backdrop { background: #27203266; }
@@ -256,7 +255,9 @@ main { width: min(100%, 1120px); margin: 0 auto; padding: 42px 44px 55px; min-wi
 .settings-modules li { display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--line); }
 .privacy-list { margin: 0; padding-left: 1.25em; color: var(--muted); line-height: 1.65; }
 .privacy-list li + li { margin-top: 6px; }
+.cycle-insights { margin-top: 12px; }
 .cycle-insights > div { background: var(--subtle); border-radius: 8px; padding: 10px; overflow-wrap: anywhere; }
+.cycle-analysis-note { margin: 14px 0 0; }
 .cycle-note { white-space: pre-wrap; overflow-wrap: anywhere; }
 .calendar-search { display: flex; align-items: center; gap: 8px; min-height: 46px; margin-bottom: 14px; padding: 0 9px; color: var(--muted); background: var(--surface); border: 1px solid var(--input-line); border-radius: 8px; }
 .calendar-search:focus-within { border-color: var(--accent); }

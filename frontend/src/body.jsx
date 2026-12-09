@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Activity, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, HeartPulse, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Activity, CalendarDays, ChevronDown, ChevronLeft, ChevronRight, HeartPulse, History, Pencil, Plus, Trash2 } from 'lucide-react';
 import { cycleView, dateKey, daysBetween, newId, parseDate, shiftDate, sides, symptoms, symptomTrends } from './model.js';
 import { Modal } from './journal.jsx';
 import { useDisplayDate, usePreferences } from './preferences.jsx';
@@ -206,8 +206,7 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
     <div className="cycle-layout">
       <Calendar today={today} view={view} selected={selected} onSelect={setSelected}/>
       <section className="panel stage-panel">
-        <span className="section-icon pink"><HeartPulse size={24}/></span>
-        <h2>周期概览</h2>
+        <div className="panel-heading"><h2><span className="section-icon pink" aria-hidden="true"><HeartPulse size={24}/></span> 周期概览</h2></div>
         <div className="cycle-metrics">
           <div><small>历史记录 / 完整周期</small><strong>{view.history.length} / {view.completeCount}</strong></div>
           <div><small>最近一次月经</small><strong>{validDay(view.latest?.start) ? formatDay(view.latest.start) : '—'}</strong></div>
@@ -225,7 +224,7 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
         : <p className="panel-description">这一天没有身体记录。</p>}
     </section>
     <section className="panel padded-top">
-      <div className="panel-heading"><h2>周期历史</h2></div>
+      <div className="panel-heading"><h2><History size={20} aria-hidden="true"/> 周期历史</h2></div>
       {!view.history.length && <p className="panel-description">还没有经期记录。</p>}
       {view.history.map(item => <article className="history-row" key={item.id}>
         <CalendarDays size={19}/>
@@ -247,7 +246,7 @@ export function CyclePage({ today, data, onCycle, onObservation, deleteCycle, de
           : '暂无对应记录'}</p></div>
         <div><h3>排卵痛左右侧统计</h3><p className="panel-description">{Object.entries(trends.ovulation).map(([side, count]) => `${sides[side]} ${count} 次`).join(' · ')}</p></div>
       </div>
-      <p className="panel-description">这些是根据个人记录的日期估算，仅供记录参考，不用于避孕、诊断或治疗。</p>
+      <p className="panel-description cycle-analysis-note">这些是根据个人记录的日期估算，仅供记录参考，不用于避孕、诊断或治疗。</p>
       {!!data.observations.length && <details className="cycle-symptoms">
         <summary>查看以往的身体记录</summary>
         {[...data.observations].sort((a, b) => b.date.localeCompare(a.date)).map(item =>
